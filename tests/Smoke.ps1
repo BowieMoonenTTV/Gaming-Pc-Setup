@@ -10,7 +10,9 @@ foreach ($script in @($engine,$gui)) { [void][scriptblock]::Create($script) }
 
 Add-Type -AssemblyName System.Windows.Forms,System.Drawing
 $testSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'WindowSmoke.cs') -Raw
-Add-Type -ReferencedAssemblies 'System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll' -TypeDefinition ($source + $testSource)
+$refs = 'System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll',
+    (Join-Path ([Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()) 'Accessibility.dll')
+Add-Type -ReferencedAssemblies $refs -TypeDefinition ($source + $testSource)
 $powershell = Join-Path $PSHOME 'powershell.exe'
 [WindowSmoke]::Check($batch,$powershell,'')
 

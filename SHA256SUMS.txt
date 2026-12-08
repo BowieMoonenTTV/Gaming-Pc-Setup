@@ -1,2 +1,2 @@
-a46c960ba1ab2406bccf3acf58d18de9c8035b6d4b535ff7adbc9c4ac58ebbe9  pc-ready-kit.bat
+d93aded96101a5f62ea80874e919ce4ccaf5602a1ffb2e6020177fb14abc5245  pc-ready-kit.bat
 7ddf7e52e6fca88422173ec290c2f1b0678d151014b0a03247cdd3242031f01f  screenshot.png
