@@ -1,5 +1,7 @@
 # PC Ready Kit
 
+![PC Ready Kit icon: pixel-art gaming PC with a green check mark](assets/icon-256.png)
+
 Set up. Tune up. Game on.
 
 by COGI Industries

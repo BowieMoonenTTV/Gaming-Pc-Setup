@@ -62,6 +62,16 @@ public static class WindowSmoke
 
         using (var form = new SetupWindow(batch, powershell, WorkerProcess.FileDigest(batch)))
         {
+            var iconBytes = AppIcon.Bytes();
+            Require(iconBytes.Length > 22 && iconBytes[2] == 1, "The embedded icon should be an ICO file.");
+            var iconCount = iconBytes[4] | (iconBytes[5] << 8);
+            Require(iconCount == 7, "The icon should contain 16, 24, 32, 48, 64, 128 and 256. Found " + iconCount + ".");
+            using (var stream = new MemoryStream(iconBytes))
+            using (var decoded = new Icon(stream))
+            {
+                Require(decoded.Width > 0 && decoded.Height > 0, "The embedded icon should decode.");
+            }
+            Require(form.Icon != null && form.Icon.Width > 0, "Form.Icon should be set from the embedded icon.");
             var mode = (ComboBox)Field("mode").GetValue(form);
             var start = (Button)Field("start").GetValue(form);
             Require(start.Text == "&Run", "The first run should be labeled Run.");
