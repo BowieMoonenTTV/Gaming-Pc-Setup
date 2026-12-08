@@ -1429,7 +1429,7 @@ public sealed class SetupWindow : Form
             Padding = new Padding(12, 4, 8, 4), Margin = new Padding(0, 4, 0, 4)
         };
         AddButton(start, "&Run", "Run", "Runs the selected mode.", RunSelectedMode);
-        start.TabIndex = 8;
+        start.TabIndex = 9;
         AddButton(report, "&Open report", "Open report", "Opens the setup report in Notepad.", OpenReport).Enabled = false;
         report.TabIndex = 9;
         AddButton(review, "Review &drivers", "Review drivers",
