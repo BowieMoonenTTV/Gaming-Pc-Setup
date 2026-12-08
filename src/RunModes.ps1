@@ -1,0 +1,131 @@
+$finalStep = @{ Name = 'Final report'; Seconds = 2; Run = {
+    Report "Issues so far: $($issues.Count)"
+    if (Test-Path -LiteralPath $undo) { Report "Registry undo file: $undo" }
+} }
+
+$windowsUpdateStep = @{ Name = 'Windows Update check'; Seconds = 60; Run = {
+    $session = New-Object -ComObject Microsoft.Update.Session
+    $result = $session.CreateUpdateSearcher().Search("IsInstalled=0 and IsHidden=0 and Type='Software'")
+    foreach ($update in $result.Updates) { Report $update.Title }
+    if ($result.ResultCode -ne 2) { throw "Update search status $($result.ResultCode)." }
+    if ($result.Updates.Count -eq 0) { Report 'No software updates reported.' }
+    Report 'Open Windows Update to review and install system updates.'
+} }
+$defenderStep = @{ Name = 'Defender signatures and quick scan'; Seconds = 210; Run = {
+    try { Update-MpSignature } catch { Record-Issue "Defender signatures - $($_.Exception.Message)" }
+    Start-MpScan -ScanType QuickScan
+    Report (Get-MpComputerStatus | Select-Object AMRunningMode,AntivirusEnabled,RealTimeProtectionEnabled,AntivirusSignatureLastUpdated,QuickScanEndTime)
+} }
+$appInventory = @{ Name = 'Installed apps and startup'; Seconds = 10; Run = {
+    $paths = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+        'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    Report 'Desktop apps'
+    Report (Get-ItemProperty -Path $paths -ErrorAction SilentlyContinue |
+        Where-Object DisplayName | Select-Object DisplayName,Publisher,DisplayVersion | Sort-Object DisplayName -Unique)
+    Report 'Store apps before cleanup'
+    Report (Get-AppxPackage | Select-Object -ExpandProperty Name | Sort-Object -Unique)
+    Report 'Startup entry names'
+    Report (Get-CimInstance Win32_StartupCommand | Select-Object -ExpandProperty Name | Sort-Object -Unique)
+} }
+$driverInventory = @{ Name = 'Installed driver inventory'; Seconds = 12; Run = {
+    Report (Get-CimInstance Win32_PnPSignedDriver |
+        Where-Object DeviceName | Sort-Object DeviceClass,DeviceName -Unique |
+        Select-Object DeviceClass,DeviceName,DriverProviderName,DriverVersion,DriverDate,IsSigned)
+} }
+
+switch ($runMode) {
+    'overview' {
+        Save-DeviceOverview
+        exit 0
+    }
+    'full' {
+        $steps = @(
+            @{ Name = 'System hardware inventory'; Seconds = 15; Run = { Invoke-InventoryChecks $platformChecks } }
+            @{ Name = 'Peripherals and device status'; Seconds = 9; Run = { Invoke-InventoryChecks $deviceChecks } }
+            $windowsUpdateStep
+            $defenderStep
+            $appInventory
+            @{ Name = 'Windows privacy and preferences'; Seconds = 7; Run = { Set-WindowsPrivacy } }
+            @{ Name = 'Remove optional Windows apps'; Seconds = 15; Run = { Remove-OptionalApps } }
+            @{ Name = 'Steam and Epic Games Launcher'; Seconds = 120; Run = {
+                Install-Apps @('Valve.Steam','EpicGames.EpicGamesLauncher')
+            } }
+            @{ Name = 'OBS, VLC, 7-Zip, HWiNFO, Speccy and Malwarebytes'; Seconds = 240; Run = {
+                Install-Apps @('OBSProject.OBSStudio','VideoLAN.VLC','7zip.7zip','REALiX.HWiNFO','Piriform.Speccy','Malwarebytes.Malwarebytes')
+            } }
+            $finalStep
+        )
+    }
+    'hardware' {
+        $steps = $platformChecks + $deviceChecks + @($driverInventory,$finalStep)
+    }
+    'hardware-vlc' {
+        $steps = $platformChecks + $deviceChecks + @(
+            @{ Name = 'VLC Media Player'; Seconds = 35; Run = { Install-Apps @('VideoLAN.VLC') } }
+            $finalStep
+        )
+    }
+    'utilities' {
+        $steps = @(
+            @{ Name = 'VLC, 7-Zip and HWiNFO'; Seconds = 100; Run = { Install-Apps @('VideoLAN.VLC','7zip.7zip','REALiX.HWiNFO') } }
+            $finalStep
+        )
+    }
+    'drivers' {
+        $steps = @(
+            $driverInventory
+            @{ Name = 'Find matching drivers in Windows Update'; Seconds = 75; Run = { Find-DriverUpdates } }
+            $finalStep
+        )
+    }
+    'install-drivers' {
+        $steps = @(
+            @{ Name = 'Install selected matching drivers'; Seconds = 240; Run = { Install-SelectedDrivers } }
+            $finalStep
+        )
+    }
+    'repair' {
+        $steps = @(
+            @{ Name = 'Repair Windows component store'; Seconds = 360; Run = {
+                Invoke-WindowsRepair 'dism.exe' @('/Online','/Cleanup-Image','/RestoreHealth','/LimitAccess') 'DISM'
+            } }
+            @{ Name = 'Check protected Windows files'; Seconds = 240; Run = {
+                Invoke-WindowsRepair 'sfc.exe' @('/scannow') 'System File Checker'
+            } }
+            $finalStep
+        )
+    }
+    'hwinfo' {
+        $steps = @(
+            @{ Name = 'Install or update HWiNFO'; Seconds = 60; Run = { Install-Apps @('REALiX.HWiNFO') } }
+            $finalStep
+        )
+    }
+    'apps' {
+        $count = @($env:GAMING_PC_SELECTED_APPS -split ';' | Where-Object { $_ }).Count
+        $steps = @(
+            @{ Name = 'Install selected apps'; Seconds = 45 * $count; Run = { Install-SelectedApps } }
+            $finalStep
+        )
+    }
+    'undo' {
+        $steps = @(
+            @{ Name = 'Restore registry settings'; Seconds = 4; Run = { Restore-RegistryBackup } }
+            $finalStep
+        )
+    }
+    'preview' {
+        $steps = @(
+            @{ Name = 'Preview privacy and preferences'; Seconds = 6; Run = { Set-WindowsPrivacy -Preview } }
+            $finalStep
+        )
+    }
+    'privacy' {
+        $steps = @(
+            @{ Name = 'Windows privacy and preferences'; Seconds = 7; Run = { Set-WindowsPrivacy } }
+            @{ Name = 'Remove optional Windows apps'; Seconds = 15; Run = { Remove-OptionalApps } }
+            $finalStep
+        )
+    }
+}

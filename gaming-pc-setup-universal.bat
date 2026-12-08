@@ -4,11 +4,15 @@ title Gaming PC Setup
 set "GAMING_PC_SETUP_FILE=%~f0"
 set "GAMING_PC_SETUP_DIR="
 set "GAMING_PC_SETUP_MODE="
+set "GAMING_PC_STARTED_BY="
+set "GAMING_PC_UNDO_PATH="
+set "GAMING_PC_UNDO_DIGEST="
 set "GAMING_PC_TWEAKS="
 set "GAMING_PC_SELECTED_DRIVERS="
+set "GAMING_PC_SELECTED_APPS="
 set "SETUP_POWERSHELL=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
 if /i "%~1"=="/console" goto console
-"%SETUP_POWERSHELL%" -NoLogo -NoProfile -Sta -WindowStyle Hidden -Command "$text=Get-Content -LiteralPath $env:GAMING_PC_SETUP_FILE -Raw; $gui=($text -split '(?m)^:SETUP_GUI\r?$',2)[1] -split '(?m)^:WINDOW_SOURCE\r?$',2; & ([scriptblock]::Create($gui[0])) $gui[1]"
+"%SETUP_POWERSHELL%" -NoLogo -NoProfile -Sta -WindowStyle Hidden -Command "$bytes=[IO.File]::ReadAllBytes($env:GAMING_PC_SETUP_FILE); $text=[Text.Encoding]::ASCII.GetString($bytes); $gui=($text -split '(?m)^:SETUP_GUI\r?$',2)[1] -split '(?m)^:WINDOW_SOURCE\r?$',2; $sha=[Security.Cryptography.SHA256]::Create(); & ([scriptblock]::Create($gui[0])) $gui[1] ([Convert]::ToBase64String($sha.ComputeHash($bytes)))"
 exit /b %ERRORLEVEL%
 :console
 "%SETUP_POWERSHELL%" -NoLogo -NoProfile -Command "$text=Get-Content -LiteralPath $env:GAMING_PC_SETUP_FILE -Raw; $engine=($text -split '(?m)^:SETUP_GUI\r?$',2)[0]; $parts=$engine -split '(?m)^:SETUP_ENGINE\r?$',2; & ([scriptblock]::Create($parts[1]))"
@@ -18,11 +22,22 @@ pause
 exit /b %SETUP_RESULT%
 :SETUP_ENGINE
 $ErrorActionPreference = 'Stop'
-$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-$principal = [Security.Principal.WindowsPrincipal]::new($identity)
-if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    Write-Warning 'Right-click this batch and choose Run as administrator.'
-    exit 1
+$runMode = $env:GAMING_PC_SETUP_MODE
+if (-not $runMode) { $runMode = 'full' }
+if ($runMode -notin @('full','hardware','hardware-vlc','utilities','drivers','install-drivers','repair','overview','preview','privacy','hwinfo','undo','apps')) {
+    throw 'Unknown setup action.'
+}
+if ($runMode -in @('full','hardware-vlc','utilities','install-drivers','repair','privacy','hwinfo','undo','apps')) {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        Write-Warning 'Approve administrator access when starting this action. Console setup requires Run as administrator.'
+        exit 1
+    }
+    if ($runMode -in @('full','privacy','undo','apps') -and $env:GAMING_PC_STARTED_BY -and
+        $env:GAMING_PC_STARTED_BY -ne $identity.User.Value) {
+        throw 'This action applies to the account that opened Setup. Approve with that same account.'
+    }
 }
 
 $folder = $env:GAMING_PC_SETUP_DIR
@@ -32,8 +47,6 @@ if (-not $folder) {
 }
 $report = Join-Path $folder 'report.txt'
 $undo = Join-Path $folder 'undo-privacy.reg'
-$runMode = $env:GAMING_PC_SETUP_MODE
-if ($runMode -notin @('hardware','hardware-vlc','utilities','drivers','install-drivers','repair','overview','preview','privacy')) { $runMode = 'full' }
 $selectedTweaks = @($env:GAMING_PC_TWEAKS -split ';' | Where-Object { $_ })
 Set-Content -LiteralPath $report -Value "Gaming PC setup report - $runMode" -Encoding UTF8
 $issues = [Collections.Generic.List[string]]::new()
@@ -70,7 +83,6 @@ function Remove-OptionalApps {
         }
     }
 }
-
 
 $deviceInventory = @{ Items = $null }
 
@@ -429,13 +441,33 @@ function Save-DeviceOverview {
     )
 }
 
+function Restore-RegistryBackup {
+    $backup = [IO.File]::ReadAllBytes($env:GAMING_PC_UNDO_PATH)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $digest = [Convert]::ToBase64String($sha.ComputeHash($backup)) }
+    finally { $sha.Dispose() }
+    if ($digest -cne $env:GAMING_PC_UNDO_DIGEST) { throw 'The registry backup changed after setup.' }
+    $copy = Join-Path $folder 'restore.reg'
+    [IO.File]::WriteAllBytes($copy,$backup)
+    & (Join-Path $env:SystemRoot 'System32\reg.exe') import $copy
+    if ($LASTEXITCODE -ne 0) { throw "Registry import returned $LASTEXITCODE." }
+    Report 'Registry settings restored. Sign out to refresh Windows preferences.'
+}
+
 function Install-Apps([string[]]$ids) {
-    if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) { throw 'WinGet is unavailable. Install or update Windows App Installer.' }
+    $installer = Get-AppxPackage -Name 'Microsoft.DesktopAppInstaller' -ErrorAction SilentlyContinue |
+        Where-Object { $_.PackageFamilyName -eq 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe' -and $_.InstallLocation } |
+        Sort-Object Version -Descending | Select-Object -First 1
+    $winget = if ($installer) { Join-Path $installer.InstallLocation 'winget.exe' }
+    if (-not $winget -or -not (Test-Path -LiteralPath $winget -PathType Leaf)) {
+        throw 'WinGet is unavailable. Install or update Windows App Installer.'
+    }
     for ($index = 0; $index -lt $ids.Count; $index++) {
         $id = $ids[$index]
+        $source = if ($id -eq '9PGW18NPBZV5') { 'msstore' } else { 'winget' }
         Write-Host ">>> Installing or updating $id"
         try {
-            winget.exe install --id $id --exact --source winget --silent --disable-interactivity --accept-source-agreements |
+            & $winget install --id $id --exact --source $source --silent --disable-interactivity --accept-source-agreements --accept-package-agreements |
                 ForEach-Object {
                     $line = [string]$_
                     Write-Host $line
@@ -454,6 +486,22 @@ function Install-Apps([string[]]$ids) {
             Record-Issue "$id - $($_.Exception.Message)"
         }
     }
+}
+
+function Install-SelectedApps {
+    $catalog = @(
+        'Valve.Steam', 'EpicGames.EpicGamesLauncher', 'Discord.Discord',
+        '9PGW18NPBZV5', 'PrismLauncher.PrismLauncher', 'NexusMods.Vortex',
+        'OBSProject.OBSStudio', 'Mozilla.Firefox', 'Spotify.Spotify',
+        'TheDocumentFoundation.LibreOffice', 'Notepad++.Notepad++',
+        'VideoLAN.VLC', '7zip.7zip', 'REALiX.HWiNFO'
+    )
+    $requested = @($env:GAMING_PC_SELECTED_APPS -split ';' | Where-Object { $_ })
+    if (-not $requested.Count -or @($requested | Where-Object { $_ -notin $catalog }).Count) {
+        throw 'Choose one or more apps from the setup catalog.'
+    }
+    $selected = @($catalog | Where-Object { $_ -in $requested })
+    Install-Apps $selected
 }
 
 $finalStep = @{ Name = 'Final report'; Seconds = 2; Run = {
@@ -554,6 +602,25 @@ switch ($runMode) {
             $finalStep
         )
     }
+    'hwinfo' {
+        $steps = @(
+            @{ Name = 'Install or update HWiNFO'; Seconds = 60; Run = { Install-Apps @('REALiX.HWiNFO') } }
+            $finalStep
+        )
+    }
+    'apps' {
+        $count = @($env:GAMING_PC_SELECTED_APPS -split ';' | Where-Object { $_ }).Count
+        $steps = @(
+            @{ Name = 'Install selected apps'; Seconds = 45 * $count; Run = { Install-SelectedApps } }
+            $finalStep
+        )
+    }
+    'undo' {
+        $steps = @(
+            @{ Name = 'Restore registry settings'; Seconds = 4; Run = { Restore-RegistryBackup } }
+            $finalStep
+        )
+    }
     'preview' {
         $steps = @(
             @{ Name = 'Preview privacy and preferences'; Seconds = 6; Run = { Set-WindowsPrivacy -Preview } }
@@ -617,19 +684,13 @@ if (-not $env:GAMING_PC_SETUP_DIR) {
 if ($issues.Count -gt 0) { exit 1 }
 exit 0
 :SETUP_GUI
-param([string]$windowSource)
+param([string]$windowSource, [string]$bundleDigest)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 try {
-    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
-    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        Start-Process -FilePath $env:GAMING_PC_SETUP_FILE -Verb RunAs
-        return
-    }
     Add-Type -AssemblyName System.Drawing
-    Add-Type -ReferencedAssemblies 'System.dll','System.Drawing.dll','System.Windows.Forms.dll' -TypeDefinition $windowSource
-    [SetupWindow]::Run($env:GAMING_PC_SETUP_FILE, $env:SETUP_POWERSHELL)
+    Add-Type -ReferencedAssemblies 'System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll' -TypeDefinition $windowSource
+    [SetupWindow]::Run($env:GAMING_PC_SETUP_FILE, $env:SETUP_POWERSHELL, $bundleDigest)
 } catch {
     [System.Windows.Forms.MessageBox]::Show($_.Exception.Message, 'Gaming PC Setup', 'OK', 'Error') | Out-Null
     exit 1
@@ -638,15 +699,18 @@ try {
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
+using System.IO.MemoryMappedFiles;
+using System.Security.Cryptography;
+using System.Security.Principal;
 
 public sealed class SetupWindow : Form
 {
@@ -658,12 +722,13 @@ public sealed class SetupWindow : Form
     private static readonly Color Teal = Color.FromArgb(82, 222, 200);
     private static readonly Color Yellow = Color.FromArgb(248, 215, 77);
 
-    private static readonly string[] RunModes = { "hardware", "full", "utilities", "hardware-vlc", "drivers", "repair", "privacy" };
-    private static readonly string[] ModeNames = { "Hardware scan only", "Full PC setup", "VLC, 7-Zip and HWiNFO",
+    private static readonly string[] RunModes = { "hardware", "full", "apps", "utilities", "hardware-vlc", "drivers", "repair", "privacy" };
+    private static readonly string[] ModeNames = { "Hardware scan only", "Full PC setup", "Choose apps", "VLC, 7-Zip and HWiNFO",
         "Hardware scan + VLC", "Driver review", "Repair Windows", "Privacy and debloat" };
     private static readonly string[] ModeDetails = {
         "Read device specs, controllers and installed drivers.",
         "Check updates, scan with Defender, apply selected preferences and install apps.",
+        "Pick gaming, streaming and productivity apps to install.",
         "Install or update three utilities through WinGet.",
         "Scan hardware and install or update VLC.",
         "Search Windows Update for matching drivers, then review the list.",
@@ -671,6 +736,22 @@ public sealed class SetupWindow : Form
         "Apply privacy defaults and the Windows tweaks you selected."
     };
     private static readonly string[] TweakIds = { "extensions","hidden","dark","endtask","verbose","classic","copilot","gamemode","fullscreen","mouse" };
+    private static readonly string[,] AppChoices = {
+        { "Steam", "Game launcher", "Valve.Steam" },
+        { "Epic Games Launcher", "Game launcher", "EpicGames.EpicGamesLauncher" },
+        { "Discord", "Voice and chat", "Discord.Discord" },
+        { "Minecraft Launcher", "Official launcher via Microsoft Store", "9PGW18NPBZV5" },
+        { "Prism Launcher", "Minecraft Java modpacks and instances", "PrismLauncher.PrismLauncher" },
+        { "Vortex", "Nexus Mods manager for supported games", "NexusMods.Vortex" },
+        { "OBS Studio", "Recording and streaming", "OBSProject.OBSStudio" },
+        { "Firefox", "Web browser", "Mozilla.Firefox" },
+        { "Spotify", "Music and podcasts", "Spotify.Spotify" },
+        { "LibreOffice", "Documents, spreadsheets and slides", "TheDocumentFoundation.LibreOffice" },
+        { "Notepad++", "Plain text and configuration files", "Notepad++.Notepad++" },
+        { "VLC", "Media player", "VideoLAN.VLC" },
+        { "7-Zip", "Compressed files", "7zip.7zip" },
+        { "HWiNFO", "Hardware monitoring", "REALiX.HWiNFO" }
+    };
     private static readonly string[] TweakNames = { "Show file extensions","Show hidden files and folders","Use Windows dark mode",
         "Add End Task to the taskbar","Show detailed startup and shutdown messages","Try the classic right-click menu",
         "Disable Windows Copilot and remove the optional Store app","Disable Game Mode","Disable fullscreen optimizations preference",
@@ -681,6 +762,7 @@ public sealed class SetupWindow : Form
 
     private readonly string batchPath;
     private readonly string powershellPath;
+    private readonly string bundleDigest;
     private readonly ProgressTrack track = new ProgressTrack(Teal, Indigo);
     private readonly ConcurrentQueue<string> output = new ConcurrentQueue<string>();
     private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
@@ -698,8 +780,11 @@ public sealed class SetupWindow : Form
     private readonly Button undo = new Button();
     private readonly Button preview = new Button();
     private readonly Button options = new Button();
+    private readonly Button sensors = new Button();
+    private readonly Button csv = new Button();
     private readonly HashSet<string> tweaks = new HashSet<string>();
     private Process worker;
+    private WorkerLog elevatedLog;
     private Process overview;
     private string overviewPath;
     private string runFolder;
@@ -708,24 +793,27 @@ public sealed class SetupWindow : Form
     private string undoPath;
     private string undoDigest;
     private string sensorPath;
+    private string sensorHelp = "HWiNFO waiting for live data";
     private string runningMode;
+    private bool ranCurrentMode;
     private int completed;
     private int closedStreams;
     private DateTime lastSensorRead;
     private DateTime lastProgressAt;
     private DateTime? workerExitedAt;
 
-    public static void Run(string batchPath, string powershellPath)
+    public static void Run(string batchPath, string powershellPath, string bundleDigest)
     {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        Application.Run(new SetupWindow(batchPath, powershellPath));
+        Application.Run(new SetupWindow(batchPath, powershellPath, bundleDigest));
     }
 
-    internal SetupWindow(string batchPath, string powershellPath)
+    internal SetupWindow(string batchPath, string powershellPath, string bundleDigest)
     {
         this.batchPath = batchPath;
         this.powershellPath = powershellPath;
+        this.bundleDigest = bundleDigest;
         Text = "Gaming PC Setup";
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(890, 624);
@@ -766,8 +854,8 @@ public sealed class SetupWindow : Form
             Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2,
             Margin = new Padding(16, 10, 16, 3), Padding = new Padding(10, 5, 9, 3), BackColor = Card
         };
-        dashboard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 70F));
-        dashboard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 30F));
+        dashboard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        dashboard.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 263F));
         dashboard.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
         dashboard.RowStyles.Add(new RowStyle(SizeType.Absolute, 34F));
         pcSpecs.Text = "Reading Windows hardware information...";
@@ -775,12 +863,14 @@ public sealed class SetupWindow : Form
         pcSpecs.AutoEllipsis = true;
         dashboard.Controls.Add(pcSpecs, 0, 0);
         dashboard.SetRowSpan(pcSpecs, 2);
-        temperatures.Text = "Live temperatures unavailable";
+        temperatures.Text = sensorHelp;
         temperatures.ForeColor = Teal;
         temperatures.Dock = DockStyle.Fill;
         dashboard.Controls.Add(temperatures, 1, 0);
-        var sensors = AddButton(new Button(), "Connect HWiNFO log", 152, delegate { ConnectSensors(); });
-        dashboard.Controls.Add(sensors, 1, 1);
+        var sensorButtons = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty };
+        sensorButtons.Controls.Add(AddButton(sensors, "Install / connect HWiNFO", 163, ConnectMonitor));
+        sensorButtons.Controls.Add(AddButton(csv, "Use CSV log", 89, ConnectSensors));
+        dashboard.Controls.Add(sensorButtons, 1, 1);
         layout.Controls.Add(dashboard, 0, 1);
 
         var modePanel = new TableLayoutPanel {
@@ -804,7 +894,12 @@ public sealed class SetupWindow : Form
         mode.ForeColor = Ink;
         mode.AccessibleName = "Run mode";
         mode.Items.AddRange(ModeNames);
-        mode.SelectedIndexChanged += delegate { modeDetail.Text = ModeDetails[mode.SelectedIndex]; };
+        mode.SelectedIndexChanged += delegate {
+            if (mode.SelectedIndex < 0) { return; }
+            modeDetail.Text = ModeDetails[mode.SelectedIndex];
+            ranCurrentMode = false;
+            UpdateRunLabel();
+        };
         mode.SelectedIndex = 0;
         actionRow.Controls.Add(mode);
         actionRow.Controls.Add(AddButton(options, "Windows tweaks", 125, delegate { ChooseTweaks(); }));
@@ -860,7 +955,7 @@ public sealed class SetupWindow : Form
             Dock = DockStyle.Fill, WrapContents = false,
             Padding = new Padding(16, 7, 10, 6), Margin = Padding.Empty
         };
-        AddButton(start, "Start setup", 105, delegate { StartSetup(RunModes[mode.SelectedIndex], ""); });
+        AddButton(start, "Run", 105, RunSelectedMode);
         start.BackColor = Yellow;
         start.ForeColor = Background;
         AddButton(report, "Open report", 102, OpenReport).Enabled = false;
@@ -886,7 +981,7 @@ public sealed class SetupWindow : Form
                 status.Text = "Setup is still running. Keep this window open.";
             }
         };
-        log.Text = "Choose a run mode and click Start setup.";
+        log.Text = "Choose a run mode and click Run.";
         ShowProgress(0, "Waiting to start", "");
     }
 
@@ -902,33 +997,17 @@ public sealed class SetupWindow : Form
         return button;
     }
 
-    private static string NewFolder()
-    {
-        var folder = Path.Combine(Path.GetTempPath(), "gaming-pc-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") +
-            "-" + Guid.NewGuid().ToString("N").Substring(0, 8));
-        Directory.CreateDirectory(folder);
-        return folder;
-    }
-
-    private ProcessStartInfo EngineStart(string name, string folder)
-    {
-        var info = new ProcessStartInfo(powershellPath) {
-            UseShellExecute = false, CreateNoWindow = true,
-            Arguments = "-NoLogo -NoProfile -Command \"$ErrorActionPreference='Stop'; $source=Get-Content -LiteralPath $env:GAMING_PC_SETUP_FILE -Raw; $engine=($source -split '(?m)^:SETUP_GUI\\r?$',2)[0]; $parts=$engine -split '(?m)^:SETUP_ENGINE\\r?$',2; & ([scriptblock]::Create($parts[1]))\""
-        };
-        info.EnvironmentVariables["GAMING_PC_SETUP_FILE"] = batchPath;
-        info.EnvironmentVariables["GAMING_PC_SETUP_DIR"] = folder;
-        info.EnvironmentVariables["GAMING_PC_SETUP_MODE"] = name;
-        return info;
-    }
-
     private void BeginOverview()
     {
         try
         {
-            var directory = NewFolder();
+            var directory = WorkerProcess.RunFolder(false);
             overviewPath = Path.Combine(directory, "overview.txt");
-            overview = Process.Start(EngineStart("overview", directory));
+            var info = WorkerProcess.StartInfo(powershellPath, batchPath, bundleDigest, "overview", directory,
+                new Dictionary<string, string>());
+            overview = Process.Start(info);
+            overview.BeginOutputReadLine();
+            overview.BeginErrorReadLine();
         }
         catch (Exception ex) { pcSpecs.Text = "Hardware summary unavailable. " + ex.Message; }
     }
@@ -943,11 +1022,34 @@ public sealed class SetupWindow : Form
             catch (IOException) { pcSpecs.Text = "Hardware summary unavailable."; }
         }
 
-        if (sensorPath == null || DateTime.UtcNow - lastSensorRead < TimeSpan.FromSeconds(2)) { return; }
+        if (DateTime.UtcNow - lastSensorRead < TimeSpan.FromSeconds(2)) { return; }
         lastSensorRead = DateTime.UtcNow;
+        if (sensorPath == null)
+        {
+            temperatures.Text = HWiNFOFeed.Read() ?? sensorHelp;
+            return;
+        }
         try { temperatures.Text = SensorLog.Read(sensorPath); }
         catch (IOException) { temperatures.Text = "Sensor log is temporarily unavailable."; }
         catch (UnauthorizedAccessException) { temperatures.Text = "Could not read the sensor log."; }
+    }
+
+    private void ConnectMonitor()
+    {
+        try
+        {
+            if (HWiNFOFeed.Read() != null || HWiNFOFeed.OpenInstalledMonitor()) { WaitForMonitor(); }
+            else { StartSetup("hwinfo", ""); }
+        }
+        catch (Exception ex) { log.AppendText("Could not open HWiNFO. " + ex.Message + Environment.NewLine); }
+    }
+
+    private void WaitForMonitor()
+    {
+        sensorPath = null;
+        sensorHelp = "In HWiNFO Sensors Settings, enable Shared Memory Support.";
+        lastSensorRead = DateTime.MinValue;
+        UpdateDashboard();
     }
 
     private void ConnectSensors()
@@ -965,38 +1067,53 @@ public sealed class SetupWindow : Form
         }
     }
 
-    private void StartSetup(string selectedMode, string selectedDrivers)
+    private void StartSetup(string selectedMode, string selectedDrivers, string selectedApps = "")
     {
         if (worker != null) { return; }
         try
         {
-            runFolder = NewFolder();
-            reportPath = Path.Combine(runFolder, "report.txt");
+            var elevated = WorkerProcess.RequiresElevation(selectedMode);
+            runFolder = WorkerProcess.RunFolder(elevated);
             runningMode = selectedMode;
             log.Clear();
-            mode.Enabled = start.Enabled = report.Enabled = review.Enabled = undo.Enabled = preview.Enabled = options.Enabled = false;
+            mode.Enabled = start.Enabled = report.Enabled = review.Enabled = undo.Enabled =
+                preview.Enabled = options.Enabled = sensors.Enabled = csv.Enabled = false;
             start.Text = "Running...";
             closedStreams = 0;
             workerExitedAt = null;
-            ShowProgress(0, "Starting Windows setup", "Estimating time");
-            var info = EngineStart(selectedMode, runFolder);
-            info.RedirectStandardOutput = true;
-            info.RedirectStandardError = true;
-            info.EnvironmentVariables["GAMING_PC_TWEAKS"] = string.Join(";", tweaks);
-            info.EnvironmentVariables["GAMING_PC_SELECTED_DRIVERS"] = selectedDrivers;
+            var selection = new Dictionary<string, string> {
+                { "GAMING_PC_TWEAKS", string.Join(";", tweaks) },
+                { "GAMING_PC_SELECTED_DRIVERS", selectedDrivers },
+                { "GAMING_PC_SELECTED_APPS", selectedApps },
+                { "GAMING_PC_UNDO_PATH", selectedMode == "undo" ? undoPath : "" },
+                { "GAMING_PC_UNDO_DIGEST", selectedMode == "undo" ? undoDigest : "" }
+            };
+            var info = WorkerProcess.StartInfo(powershellPath, batchPath, bundleDigest, selectedMode, runFolder, selection);
+            ShowProgress(0, info.UseShellExecute ? "Awaiting administrator approval" : "Starting Windows setup", "Estimating time");
             worker = new Process { StartInfo = info };
-            worker.OutputDataReceived += ReceiveOutput;
-            worker.ErrorDataReceived += ReceiveOutput;
+            if (info.RedirectStandardOutput)
+            {
+                worker.OutputDataReceived += ReceiveOutput;
+                worker.ErrorDataReceived += ReceiveOutput;
+            }
             worker.Start();
-            worker.BeginOutputReadLine();
-            worker.BeginErrorReadLine();
+            reportPath = Path.Combine(runFolder, "report.txt");
+            if (elevated) { elevatedLog = new WorkerLog(runFolder); }
+            if (info.RedirectStandardOutput)
+            {
+                worker.BeginOutputReadLine();
+                worker.BeginErrorReadLine();
+            }
         }
         catch (Exception ex)
         {
             if (worker != null) { worker.Dispose(); worker = null; }
             log.AppendText(ex.Message + Environment.NewLine);
             RestoreRunControls();
-            ShowProgress(0, "Setup could not start", "ETA unavailable");
+            var windowsError = ex as Win32Exception;
+            var message = windowsError != null && windowsError.NativeErrorCode == 1223
+                ? "Administrator approval canceled" : "Setup could not start";
+            ShowProgress(0, message, "ETA unavailable");
         }
     }
 
@@ -1009,36 +1126,59 @@ public sealed class SetupWindow : Form
 
     private void RestoreRunControls()
     {
-        start.Text = "Run again";
-        mode.Enabled = start.Enabled = preview.Enabled = options.Enabled = true;
+        UpdateRunLabel();
+        mode.Enabled = start.Enabled = preview.Enabled = options.Enabled = sensors.Enabled = csv.Enabled = true;
         report.Enabled = File.Exists(reportPath);
         review.Enabled = File.Exists(driverPath);
         undo.Enabled = File.Exists(undoPath);
     }
 
+    private void UpdateRunLabel()
+    {
+        start.Text = worker != null ? "Running..." : ranCurrentMode ? "Run again" : "Run";
+    }
+
     private void UpdateSetup()
     {
+        var exited = worker.HasExited;
+        if (elevatedLog != null) { elevatedLog.Read(output.Enqueue, exited); }
         DrainOutput();
         track.Tick(DateTime.UtcNow - lastProgressAt >= TimeSpan.FromSeconds(2) && completed < 100);
-        if (!worker.HasExited) { return; }
+        if (!exited) { return; }
         if (!workerExitedAt.HasValue) { workerExitedAt = DateTime.UtcNow; }
-        if (Volatile.Read(ref closedStreams) < 2 && DateTime.UtcNow - workerExitedAt.Value < TimeSpan.FromSeconds(2)) { return; }
+        if (elevatedLog == null && Volatile.Read(ref closedStreams) < 2 &&
+            DateTime.UtcNow - workerExitedAt.Value < TimeSpan.FromSeconds(2)) { return; }
 
         DrainOutput();
         var exitCode = worker.ExitCode;
+        if (elevatedLog != null) { elevatedLog.Dispose(); elevatedLog = null; }
         worker.Dispose();
         worker = null;
         track.Tick(false);
+        if (runningMode == RunModes[mode.SelectedIndex]) { ranCurrentMode = true; }
         if (runningMode == "drivers") { driverPath = Path.Combine(runFolder, "drivers.tsv"); }
         if (runningMode == "install-drivers") { driverPath = null; }
         var latestUndo = Path.Combine(runFolder, "undo-privacy.reg");
         if (File.Exists(latestUndo))
         {
-            try { undoDigest = FileDigest(latestUndo); undoPath = latestUndo; }
+            try { undoDigest = WorkerProcess.FileDigest(latestUndo); undoPath = latestUndo; }
             catch (IOException) { log.AppendText("The settings backup could not be read." + Environment.NewLine); }
         }
+        if (exitCode == 0 && runningMode == "undo") { undoPath = null; undoDigest = null; }
         RestoreRunControls();
-        if (exitCode == 0) { ShowProgress(100, "Setup complete", "00:00:00 left"); }
+        if (exitCode == 0) {
+            var message = runningMode == "undo" ? "Settings restored. Sign out to refresh Windows preferences." : "Setup complete";
+            ShowProgress(100, message, "00:00:00 left");
+            if (runningMode == "hwinfo")
+            {
+                try
+                {
+                    if (HWiNFOFeed.OpenInstalledMonitor()) { WaitForMonitor(); }
+                    else { temperatures.Text = sensorHelp = "Open HWiNFO from Start and enable Shared Memory Support."; }
+                }
+                catch (Exception ex) { log.AppendText("Could not open HWiNFO. " + ex.Message + Environment.NewLine); }
+            }
+        }
         else if (completed == 100) { ShowProgress(100, "Finished with issues. See the report.", "00:00:00 left"); }
         else { ShowProgress(completed, "Setup stopped. See the log.", "ETA unavailable"); }
     }
@@ -1092,6 +1232,54 @@ public sealed class SetupWindow : Form
     {
         return new Form { Text = title, ClientSize = size, StartPosition = FormStartPosition.CenterParent,
             ShowInTaskbar = false, BackColor = Background, ForeColor = Ink, Font = Font };
+    }
+
+    private void RunSelectedMode()
+    {
+        var selectedMode = RunModes[mode.SelectedIndex];
+        if (selectedMode == "apps")
+        {
+            ChooseApps();
+            return;
+        }
+        StartSetup(selectedMode, "");
+    }
+
+    private void ChooseApps()
+    {
+        using (var form = Dialog("Choose apps", new Size(580, 430)))
+        {
+            var list = new ListView { Dock = DockStyle.Fill, View = View.Details, CheckBoxes = true,
+                FullRowSelect = true, BackColor = Card, ForeColor = Ink, AccessibleName = "Optional apps" };
+            list.Columns.Add("App", 223);
+            list.Columns.Add("Use", 326);
+            for (var index = 0; index < AppChoices.GetLength(0); index++)
+            {
+                var item = new ListViewItem(AppChoices[index, 0]) { Tag = AppChoices[index, 2] };
+                item.SubItems.Add(AppChoices[index, 1]);
+                list.Items.Add(item);
+            }
+            var help = new Label { Text = "Choose the apps you want to install or update.",
+                Dock = DockStyle.Top, Height = 41, Padding = new Padding(12, 5, 12, 0), ForeColor = Muted };
+            var footer = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 48, Padding = new Padding(10, 5, 10, 0) };
+            var install = AddButton(new Button(), "Install selected", 130, delegate { form.DialogResult = DialogResult.OK; });
+            install.Enabled = false;
+            list.ItemCheck += delegate(object sender, ItemCheckEventArgs e) {
+                install.Enabled = list.CheckedItems.Count + (e.NewValue == CheckState.Checked ? 1 : 0)
+                    - (e.CurrentValue == CheckState.Checked ? 1 : 0) > 0;
+            };
+            var cancel = AddButton(new Button(), "Cancel", 90, delegate { form.DialogResult = DialogResult.Cancel; });
+            footer.Controls.Add(install);
+            footer.Controls.Add(cancel);
+            form.Controls.Add(list);
+            form.Controls.Add(help);
+            form.Controls.Add(footer);
+            form.CancelButton = cancel;
+            if (form.ShowDialog(this) != DialogResult.OK) { return; }
+            var choices = new List<string>();
+            foreach (ListViewItem item in list.CheckedItems) { choices.Add((string)item.Tag); }
+            if (choices.Count > 0) { StartSetup("apps", "", string.Join(";", choices)); }
+        }
     }
 
     private void ChooseTweaks()
@@ -1164,44 +1352,16 @@ public sealed class SetupWindow : Form
         catch (IOException ex) { log.AppendText(ex.Message + Environment.NewLine); }
     }
 
-    private static string FileDigest(string path)
-    {
-        using (var file = File.OpenRead(path))
-        using (var sha = SHA256.Create())
-        {
-            return Convert.ToBase64String(sha.ComputeHash(file));
-        }
-    }
-
     private void UndoSettings()
     {
         try
         {
-            if (FileDigest(undoPath) != undoDigest)
+            if (WorkerProcess.FileDigest(undoPath) != undoDigest)
             {
                 log.AppendText("The backup file changed after setup. Registry restore paused." + Environment.NewLine);
                 return;
             }
-            undo.Enabled = false;
-            start.Enabled = preview.Enabled = review.Enabled = false;
-            status.Text = "Restoring Windows settings";
-            var restore = new Process {
-                StartInfo = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "reg.exe"), "import \"" + undoPath + "\"") {
-                    UseShellExecute = false, CreateNoWindow = true
-                },
-                EnableRaisingEvents = true
-            };
-            restore.Exited += delegate {
-                var code = restore.ExitCode;
-                restore.Dispose();
-                if (IsDisposed || Disposing) { return; }
-                BeginInvoke((Action)delegate {
-                    if (code == 0) { undoPath = null; undoDigest = null; }
-                    RestoreRunControls();
-                    status.Text = code == 0 ? "Settings restored. Sign out to refresh Windows preferences." : "Settings restore failed.";
-                });
-            };
-            restore.Start();
+            StartSetup("undo", "");
         }
         catch (Exception ex) { RestoreRunControls(); log.AppendText(ex.Message + Environment.NewLine); }
     }
@@ -1337,5 +1497,315 @@ internal static class SensorLog
         }
         fields.Add(field.ToString());
         return fields;
+    }
+}
+
+internal static class HWiNFOFeed
+{
+    private const int HeaderBytes = 44;
+    private const int MaxBytes = 8 * 1024 * 1024;
+
+    internal static string Read()
+    {
+        try
+        {
+            using (var section = MemoryMappedFile.OpenExisting(@"Global\HWiNFO_SENS_SM2", MemoryMappedFileRights.Read))
+            using (var view = section.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read))
+            {
+                var length = (int)Math.Min(view.Capacity, MaxBytes);
+                if (length < HeaderBytes) { return null; }
+                var header = new byte[HeaderBytes];
+                view.ReadArray(0, header, 0, header.Length);
+                var end = DataEnd(header, length);
+                if (end == 0) { return null; }
+                var data = new byte[end];
+                view.ReadArray(0, data, 0, data.Length);
+                if (view.ReadInt64(12) != BitConverter.ToInt64(data, 12)) { return null; }
+                return Parse(data, (long)(DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalSeconds);
+            }
+        }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+        catch (PlatformNotSupportedException) { return null; }
+    }
+
+    // HWiNFO SM2 header and records. Layout reference:
+    // https://github.com/Seraksab/Hwinfo.SharedMemory.Net
+    private static int DataEnd(byte[] header, int available)
+    {
+        if (header.Length < HeaderBytes || BitConverter.ToUInt32(header, 0) != 0x53695748) { return 0; }
+        var sensorOffset = BitConverter.ToUInt32(header, 20);
+        var sensorStride = BitConverter.ToUInt32(header, 24);
+        var sensorCount = BitConverter.ToUInt32(header, 28);
+        var readingOffset = BitConverter.ToUInt32(header, 32);
+        var readingStride = BitConverter.ToUInt32(header, 36);
+        var readingCount = BitConverter.ToUInt32(header, 40);
+        if (sensorOffset < HeaderBytes || readingOffset < HeaderBytes || sensorStride < 264 ||
+            readingStride < 292 || sensorCount > 4096 || readingCount > 20000) { return 0; }
+        var sensorEnd = (ulong)sensorOffset + (ulong)sensorStride * sensorCount;
+        var readingEnd = (ulong)readingOffset + (ulong)readingStride * readingCount;
+        var end = Math.Max(sensorEnd, readingEnd);
+        return end <= (ulong)available ? (int)end : 0;
+    }
+
+    internal static string Parse(byte[] data, long now)
+    {
+        if (DataEnd(data, data.Length) == 0) { return null; }
+        var updated = BitConverter.ToInt64(data, 12);
+        if (updated < now - 90 || updated > now + 120) { return null; }
+        var sensorOffset = BitConverter.ToUInt32(data, 20);
+        var sensorStride = BitConverter.ToUInt32(data, 24);
+        var sensorCount = BitConverter.ToUInt32(data, 28);
+        var count = BitConverter.ToUInt32(data, 40);
+        var stride = BitConverter.ToUInt32(data, 36);
+        var offset = BitConverter.ToUInt32(data, 32);
+        var cpu = "";
+        var gpu = "";
+        var cpuRank = 0;
+        var gpuRank = 0;
+        for (uint index = 0; index < count; index++)
+        {
+            var record = (int)(offset + index * stride);
+            if (BitConverter.ToUInt32(data, record) != 1) { continue; }
+            var sensor = BitConverter.ToUInt32(data, record + 4);
+            if (sensor >= sensorCount) { continue; }
+            var label = ReadText(data, record + 12, 128);
+            var group = ReadText(data, (int)(sensorOffset + sensor * sensorStride) + 8, 128);
+            var units = ReadText(data, record + 268, 16);
+            var value = BitConverter.ToDouble(data, record + 284);
+            var fahrenheit = units.EndsWith("F", StringComparison.OrdinalIgnoreCase);
+            if (fahrenheit) { value = (value - 32) * 5 / 9; }
+            if ((!fahrenheit && !units.EndsWith("C", StringComparison.OrdinalIgnoreCase)) ||
+                double.IsNaN(value) || value < -60 || value > 150) { continue; }
+
+            var rank = label == "CPU Package" || label == "CPU (Tctl/Tdie)" ? 3 :
+                label == "CPU Die (average)" || label == "CPU (Tdie)" ? 2 :
+                label == "CPU Temperature" && group.IndexOf("CPU", StringComparison.OrdinalIgnoreCase) >= 0 ? 1 : 0;
+            if (rank > cpuRank)
+            {
+                cpuRank = rank;
+                cpu = "CPU " + value.ToString("0.#") + " \u00b0C";
+            }
+            rank = label == "GPU Temperature" || label == "GPU Core Temperature" ? 2 :
+                label == "GPU Hot Spot Temperature" ? 1 : 0;
+            if (rank > gpuRank)
+            {
+                gpuRank = rank;
+                gpu = (rank == 1 ? "GPU hotspot " : "GPU ") + value.ToString("0.#") + " \u00b0C";
+            }
+        }
+        if (cpuRank == 0 && gpuRank == 0) { return "HWiNFO connected\nCPU/GPU temperatures unavailable"; }
+        return "HWiNFO live\n" + (cpu + "   " + gpu).Trim();
+    }
+
+    private static string ReadText(byte[] data, int offset, int width)
+    {
+        var end = Array.IndexOf<byte>(data, 0, offset, width);
+        return Encoding.Default.GetString(data, offset, end < 0 ? width : end - offset).Trim();
+    }
+
+    internal static bool OpenInstalledMonitor()
+    {
+        foreach (var name in new[] { "HWiNFO64", "HWiNFO_ARM64" })
+        {
+            foreach (var running in Process.GetProcessesByName(name))
+            {
+                using (running)
+                {
+                    if (running.SessionId == Process.GetCurrentProcess().SessionId) { return true; }
+                }
+            }
+        }
+
+        foreach (var root in new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 })
+        {
+            foreach (var name in new[] { "HWiNFO64.exe", "HWiNFO_ARM64.exe" })
+            {
+                var path = Path.Combine(Environment.GetFolderPath(root), "HWiNFO64", name);
+                if (!Path.IsPathRooted(path) || !File.Exists(path)) { continue; }
+                using (Process.Start(new ProcessStartInfo(path) {
+                    UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(path)
+                })) { return true; }
+            }
+        }
+        return false;
+    }
+}
+
+internal static class WorkerProcess
+{
+    internal static bool RequiresElevation(string mode)
+    {
+        return mode != "overview" && mode != "hardware" && mode != "drivers" && mode != "preview";
+    }
+
+    internal static string FileDigest(string path)
+    {
+        using (var file = File.OpenRead(path))
+        using (var sha = SHA256.Create())
+        {
+            return Convert.ToBase64String(sha.ComputeHash(file));
+        }
+    }
+
+    internal static string RunFolder(bool elevated)
+    {
+        var root = elevated
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp")
+            : Path.GetTempPath();
+        var path = Path.Combine(root, "gaming-pc-" + Guid.NewGuid().ToString("N"));
+        if (!elevated) { Directory.CreateDirectory(path); }
+        return path;
+    }
+
+    // Elevated reports and the log live in a new folder whose ACL grants the
+    // initiating desktop account read access. Only administrators can write it.
+    private const string SecureFolder = @"
+$folder = [IO.DirectoryInfo]::new($env:GAMING_PC_SETUP_DIR)
+if ($folder.Exists -or ([IO.File]::GetAttributes($folder.Parent.FullName) -band [IO.FileAttributes]::ReparsePoint)) {
+    throw 'Could not create a secure setup folder.'
+}
+$acl = [Security.AccessControl.DirectorySecurity]::new()
+$acl.SetAccessRuleProtection($true,$false)
+$owner = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+$acl.SetOwner($owner)
+foreach ($sid in @('S-1-5-18','S-1-5-32-544',$env:GAMING_PC_STARTED_BY)) {
+    $rights = if ($sid -eq $env:GAMING_PC_STARTED_BY) { 'ReadAndExecute,Synchronize' } else { 'FullControl' }
+    $rule = [Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($sid),$rights,'ContainerInherit,ObjectInherit','None','Allow')
+    $acl.AddAccessRule($rule)
+}
+$folder.Create($acl)
+$folder.Refresh()
+$actual = $folder.GetAccessControl()
+$rules = @($actual.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]))
+$expected = @($acl.GetAccessRules($true,$false,[Security.Principal.SecurityIdentifier]))
+if (($folder.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+    $actual.GetOwner([Security.Principal.SecurityIdentifier]) -ne $owner -or
+    -not $actual.AreAccessRulesProtected -or $rules.Count -ne $expected.Count) {
+    throw 'Could not verify the setup folder permissions.'
+}
+foreach ($rule in $expected) {
+    if (-not @($rules | Where-Object {
+        $_.IdentityReference -eq $rule.IdentityReference -and
+        $_.AccessControlType -eq $rule.AccessControlType -and
+        $_.FileSystemRights -eq $rule.FileSystemRights -and
+        $_.InheritanceFlags -eq $rule.InheritanceFlags -and
+        $_.PropagationFlags -eq $rule.PropagationFlags -and -not $_.IsInherited
+    }).Count) {
+        throw 'Could not verify the setup folder permissions.'
+    }
+}
+";
+
+    internal static ProcessStartInfo StartInfo(string powershell, string batch, string digest,
+        string mode, string directory, IDictionary<string, string> selection)
+    {
+        var elevated = RequiresElevation(mode);
+        var requestUac = false;
+        var sid = "";
+        if (elevated)
+        {
+            using (var user = WindowsIdentity.GetCurrent())
+            {
+                sid = user.User.Value;
+                requestUac = !new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator);
+            }
+        }
+
+        var command = new StringBuilder("$ErrorActionPreference='Stop';\n");
+        SetVariable(command, "GAMING_PC_SETUP_FILE", batch);
+        SetVariable(command, "GAMING_PC_SETUP_DIR", directory);
+        SetVariable(command, "GAMING_PC_SETUP_MODE", mode);
+        SetVariable(command, "GAMING_PC_STARTED_BY", sid);
+        foreach (var item in selection) { SetVariable(command, item.Key, item.Value); }
+
+        var engine = @"$bytes = [IO.File]::ReadAllBytes($env:GAMING_PC_SETUP_FILE)
+$sha = [Security.Cryptography.SHA256]::Create()
+if ([Convert]::ToBase64String($sha.ComputeHash($bytes)) -cne '" + digest + @"') {
+    throw 'The batch changed after launch. Close Setup and reopen the downloaded batch.'
+}
+$source = [Text.Encoding]::ASCII.GetString($bytes)
+$engine = ($source -split '(?m)^:SETUP_GUI\r?$',2)[0] -split '(?m)^:SETUP_ENGINE\r?$',2
+& ([scriptblock]::Create($engine[1]))
+";
+        if (elevated)
+        {
+            command.AppendLine(SecureFolder);
+            command.AppendLine("& {");
+            command.AppendLine("$PSDefaultParameterValues['Out-File:Width'] = 220");
+            command.AppendLine("try {");
+            command.AppendLine(engine);
+            command.AppendLine("} catch { Write-Error -ErrorAction Continue $_; exit 1 }");
+            command.AppendLine("} *> (Join-Path $env:GAMING_PC_SETUP_DIR 'worker.log'); exit $LASTEXITCODE");
+        }
+        else
+        {
+            command.Append(engine);
+        }
+
+        return new ProcessStartInfo(powershell) {
+            Arguments = "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand "
+                + Convert.ToBase64String(Encoding.Unicode.GetBytes(command.ToString())),
+            UseShellExecute = requestUac, Verb = requestUac ? "runas" : "",
+            CreateNoWindow = !requestUac, WindowStyle = ProcessWindowStyle.Hidden,
+            WorkingDirectory = Environment.SystemDirectory,
+            RedirectStandardOutput = !requestUac, RedirectStandardError = !requestUac
+        };
+    }
+
+    private static void SetVariable(StringBuilder command, string name, string value)
+    {
+        // Base64 is for quoting paths, including names with apostrophes and Unicode.
+        command.Append("$env:").Append(name).Append(" = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('")
+            .Append(Convert.ToBase64String(Encoding.UTF8.GetBytes(value ?? ""))).AppendLine("'))");
+    }
+}
+
+internal sealed class WorkerLog : IDisposable
+{
+    private readonly string path;
+    private readonly char[] buffer = new char[4096];
+    private readonly StringBuilder line = new StringBuilder();
+    private StreamReader reader;
+
+    internal WorkerLog(string directory)
+    {
+        path = Path.Combine(directory, "worker.log");
+    }
+
+    internal void Read(Action<string> output, bool finished)
+    {
+        try
+        {
+            if (reader == null && File.Exists(path))
+            {
+                reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete), Encoding.Unicode, true);
+            }
+            if (reader == null) { return; }
+
+            for (var chunk = 0; finished || chunk < 32; chunk++)
+            {
+                var count = reader.Read(buffer, 0, buffer.Length);
+                if (count == 0) { break; }
+                for (var index = 0; index < count; index++)
+                {
+                    var character = buffer[index];
+                    if (character == '\r' || character == '\n')
+                    {
+                        if (line.Length > 0) { output(line.ToString()); line.Clear(); }
+                    }
+                    else if (line.Length < 8192) { line.Append(character); }
+                }
+            }
+            if (finished && line.Length > 0) { output(line.ToString()); line.Clear(); }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    public void Dispose()
+    {
+        if (reader != null) { reader.Dispose(); }
     }
 }

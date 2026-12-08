@@ -1,0 +1,70 @@
+name: Windows smoke test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish_preview:
+        description: Publish the v0.1.0 preview after the Windows smoke test passes
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    outputs:
+      tested_on: ${{ steps.windows.outputs.tested_on }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Verify the standalone batch
+        run: python tools/build.py --check
+      - name: Run Windows PowerShell and WinForms checks
+        id: windows
+        shell: powershell
+        run: |
+          $matrix = Join-Path $env:RUNNER_TEMP 'windows-checks.txt'
+          .\tests\Smoke.ps1 -MatrixReport $matrix
+          $tested = Get-Content -LiteralPath $matrix -TotalCount 1
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "tested_on=$tested" -Encoding UTF8
+          Get-Content -LiteralPath $matrix | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding UTF8
+
+  preview-release:
+    needs: smoke
+    if: >-
+      github.repository == 'BowieMoonenTTV/Gaming-Pc-Setup' &&
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.publish_preview) ||
+      (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Publish Gaming PC Setup v0.1.0 preview')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency: preview-v0.1.0
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Publish batch, checksum and screenshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TESTED_ON: ${{ needs.smoke.outputs.tested_on }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum --check SHA256SUMS.txt
+          if gh release view v0.1.0 --json tagName >/dev/null 2>&1; then
+            echo 'The v0.1.0 preview already exists.'
+            exit 0
+          fi
+          notes="$RUNNER_TEMP/preview-notes.md"
+          cat docs/release-0.1.0.md > "$notes"
+          printf '\n%s\n' "$TESTED_ON" >> "$notes"
+          gh release create v0.1.0 --target "$GITHUB_SHA" --title 'Gaming PC Setup v0.1.0 Preview' \
+            --prerelease --notes-file "$notes" gaming-pc-setup-universal.bat SHA256SUMS.txt docs/screenshot.png
