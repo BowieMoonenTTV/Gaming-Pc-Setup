@@ -6,17 +6,15 @@ PC Ready Kit is a Windows tool for gaming PC setup and repair. The project tagli
 
 The creator is BowieMoonen. The GitHub repository is [BowieMoonenTTV/PC-Ready-Kit](https://github.com/BowieMoonenTTV/PC-Ready-Kit). It was formerly named Gaming-Pc-Setup.
 
-The published preview does not show the tagline or the descriptive line in the window. Those lines are part of the next release, described at the end of this page.
-
 ## What you can download today
 
-The latest release is the [v0.1.0 preview](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases/tag/v0.1.0).
+The latest release is [PC Ready Kit v0.2.0](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases/tag/v0.2.0).
 
-[Download gaming-pc-setup-universal.bat](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases/download/v0.1.0/gaming-pc-setup-universal.bat)
+[Download pc-ready-kit.bat](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases/download/v0.2.0/pc-ready-kit.bat)
 
-That file is the published program. Its window title is **Gaming PC Setup**. The subtitle on the window is "Hardware inventory, driver review and Windows repair."
+That file is the current program. Its window title is **PC Ready Kit**. The tagline is "Set up. Tune up. Game on."
 
-This wiki describes that published preview, which matches the `main` branch. A section titled **Coming in the next release (PR #1)** describes behavior that exists only in [pull request #1](https://github.com/BowieMoonenTTV/PC-Ready-Kit/pull/1). Those features are not in the file you download today.
+The older preview, [Gaming PC Setup v0.1.0 Preview](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases/tag/v0.1.0), is superseded by v0.2.0. Its file name is `gaming-pc-setup-universal.bat`.
 
 ## Who it is for
 

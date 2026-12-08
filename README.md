@@ -8,17 +8,17 @@ by COGI Industries
 
 Gaming PC setup and repair for Windows. A standalone utility for hardware inventory, driver review, app installs, privacy settings and repair.
 
-[Download v0.1.0 Preview](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases/download/v0.1.0/gaming-pc-setup-universal.bat) · [Releases](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases) · [SHA-256 checksum](SHA256SUMS.txt)
+[Download v0.2.0](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases/download/v0.2.0/pc-ready-kit.bat) · [Releases](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases) · [SHA-256 checksum](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases/download/v0.2.0/SHA256SUMS.txt)
 
 ![PC Ready Kit on the hardware scan screen with sample specifications and temperatures](docs/screenshot.png)
 
-[Download v0.1.0 Preview](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases/download/v0.1.0/gaming-pc-setup-universal.bat) is the file to run. Do not use the raw file on `main`. That attachment is named `gaming-pc-setup-universal.bat`. This repository builds `pc-ready-kit.bat`, which is the name a later release will attach.
+[Download v0.2.0](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases/download/v0.2.0/pc-ready-kit.bat) is the file to run. Open `pc-ready-kit.bat`. The older preview, [Gaming PC Setup v0.1.0](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases/tag/v0.1.0), is superseded by this release. Its file name is `gaming-pc-setup-universal.bat`.
 
-[SHA256SUMS.txt](SHA256SUMS.txt) in [BowieMoonenTTV/PC-Ready-Kit](https://github.com/BowieMoonenTTV/PC-Ready-Kit) lists `pc-ready-kit.bat` and `screenshot.png`. Put those two files next to the checksum file and run `sha256sum --check SHA256SUMS.txt`. On Windows, `Get-FileHash .\pc-ready-kit.bat -Algorithm SHA256` should match the `pc-ready-kit.bat` line. The checksum already attached to [v0.1.0](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases/tag/v0.1.0) still lists `docs/screenshot.png`.
+[SHA256SUMS.txt](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases/download/v0.2.0/SHA256SUMS.txt) on the v0.2.0 release lists `pc-ready-kit.bat`. On Windows, `Get-FileHash .\pc-ready-kit.bat -Algorithm SHA256` must match `1a9f3f40712ba607f3322110c02d8fd786d08291330fcd0968232084317dc568`. Do not run the file if it does not match.
 
 ## Quick start
 
-1. Use **Download v0.1.0 Preview** and open `gaming-pc-setup-universal.bat` on Windows 10 or Windows 11.
+1. Use **Download v0.2.0** and open `pc-ready-kit.bat` on Windows 10 or Windows 11. Installing apps, changing settings, repairing Windows, or installing drivers needs administrator approval. A hardware scan does not.
 2. Choose **Hardware scan only** and click **Run**. Open the report to see device details, controllers and installed drivers.
 3. Choose **Preview changes** to review the privacy and Windows preferences. Approve the Windows administrator prompt when you choose an install, repair, settings change or undo.
 
@@ -44,7 +44,7 @@ The setup report displays the memory speed reported by Windows. Check the DIMM l
 
 ## Console mode
 
-`pc-ready-kit.bat /console` runs a build from this repository in the terminal without the window. The v0.1.0 preview file is `gaming-pc-setup-universal.bat`. With no mode, `/console` on `pc-ready-kit.bat` runs **Hardware scan only**. That scan is read-only. It does not open Windows Update or Notepad.
+`pc-ready-kit.bat /console` runs the v0.2.0 program in the terminal without the window. With no mode, `/console` runs **Hardware scan only**. That scan is read-only. It does not open Windows Update or Notepad.
 
 ```text
 pc-ready-kit.bat /console
