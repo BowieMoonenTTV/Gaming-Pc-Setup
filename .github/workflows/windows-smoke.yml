@@ -27,7 +27,7 @@ jobs:
           set -euo pipefail
           stage="${RUNNER_TEMP}/release-assets"
           mkdir -p "$stage"
-          cp gaming-pc-setup-universal.bat SHA256SUMS.txt "$stage/"
+          cp pc-ready-kit.bat SHA256SUMS.txt "$stage/"
           cp docs/screenshot.png "$stage/screenshot.png"
           (cd "$stage" && sha256sum --check SHA256SUMS.txt)
 
@@ -57,7 +57,7 @@ jobs:
   preview-release:
     needs: smoke
     if: >-
-      github.repository == 'BowieMoonenTTV/Gaming-Pc-Setup' &&
+      github.repository == 'BowieMoonenTTV/PC-Ready-Kit' &&
       github.ref == 'refs/heads/main' &&
       github.event_name == 'workflow_dispatch' &&
       inputs.publish_preview
@@ -79,7 +79,7 @@ jobs:
           set -euo pipefail
           stage="$RUNNER_TEMP/release-assets"
           mkdir -p "$stage"
-          cp gaming-pc-setup-universal.bat SHA256SUMS.txt "$stage/"
+          cp pc-ready-kit.bat SHA256SUMS.txt "$stage/"
           cp docs/screenshot.png "$stage/screenshot.png"
           (cd "$stage" && sha256sum --check SHA256SUMS.txt)
           if gh release view v0.1.0 --json tagName >/dev/null 2>&1; then
@@ -89,6 +89,6 @@ jobs:
           notes="$RUNNER_TEMP/preview-notes.md"
           cat docs/release-0.1.0.md > "$notes"
           printf '\n%s\n' "$TESTED_ON" >> "$notes"
-          gh release create v0.1.0 --target "$GITHUB_SHA" --title 'Gaming PC Setup v0.1.0 Preview' \
+          gh release create v0.1.0 --target "$GITHUB_SHA" --title 'PC Ready Kit v0.1.0 Preview' \
             --prerelease --notes-file "$notes" \
-            "$stage/gaming-pc-setup-universal.bat" "$stage/SHA256SUMS.txt" "$stage/screenshot.png"
+            "$stage/pc-ready-kit.bat" "$stage/SHA256SUMS.txt" "$stage/screenshot.png"

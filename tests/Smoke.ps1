@@ -1,7 +1,7 @@
 param([string]$MatrixReport)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
-$batch = Join-Path $root 'gaming-pc-setup-universal.bat'
+$batch = Join-Path $root 'pc-ready-kit.bat'
 $bundle = [IO.File]::ReadAllText($batch)
 $withoutHeader = ($bundle -split '(?m)^:SETUP_ENGINE\r?$',2)[1]
 $engine, $guiAndSource = $withoutHeader -split '(?m)^:SETUP_GUI\r?$',2

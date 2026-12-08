@@ -1,18 +1,22 @@
-# Gaming PC Setup
+# PC Ready Kit
 
-A standalone Windows utility for hardware inventory, driver review, app installs, privacy settings and repair.
+Set up. Tune up. Game on.
 
-[Download the v0.1.0 Windows batch](https://github.com/BowieMoonenTTV/Gaming-Pc-Setup/releases/download/v0.1.0/gaming-pc-setup-universal.bat) · [Releases](https://github.com/BowieMoonenTTV/Gaming-Pc-Setup/releases) · [SHA-256 checksum](SHA256SUMS.txt)
+by COGI Industries
 
-![Gaming PC Setup on the hardware scan screen with sample specifications and temperatures](docs/screenshot.png)
+Gaming PC setup and repair for Windows. A standalone utility for hardware inventory, driver review, app installs, privacy settings and repair.
 
-Download the batch from the release. Do not use the raw file on `main` as the copy you run.
+[Download the v0.1.0 Windows batch](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases/download/v0.1.0/gaming-pc-setup-universal.bat) · [Releases](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases) · [SHA-256 checksum](SHA256SUMS.txt)
 
-Release attachments are named `gaming-pc-setup-universal.bat`, `SHA256SUMS.txt` and `screenshot.png`. [SHA256SUMS.txt](SHA256SUMS.txt) in this repository uses those names. Put the built batch and `screenshot.png` next to it and run `sha256sum --check SHA256SUMS.txt`. On Windows, `Get-FileHash .\gaming-pc-setup-universal.bat -Algorithm SHA256` should match the `gaming-pc-setup-universal.bat` line. The already published v0.1.0 checksum still lists `docs/screenshot.png`; the copy in this repository is the one a later publish attaches.
+![PC Ready Kit on the hardware scan screen with sample specifications and temperatures](docs/screenshot.png)
+
+Download the batch from the [PC Ready Kit release](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases). Do not use the raw file on `main` as the copy you run. The published v0.1.0 attachment is still named `gaming-pc-setup-universal.bat`. This repository builds `pc-ready-kit.bat`, which is the name a later release will attach.
+
+[SHA256SUMS.txt](SHA256SUMS.txt) in [BowieMoonenTTV/PC-Ready-Kit](https://github.com/BowieMoonenTTV/PC-Ready-Kit) lists `pc-ready-kit.bat` and `screenshot.png`. Put those two files next to the checksum file and run `sha256sum --check SHA256SUMS.txt`. On Windows, `Get-FileHash .\pc-ready-kit.bat -Algorithm SHA256` should match the `pc-ready-kit.bat` line. The checksum already attached to [v0.1.0](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases/tag/v0.1.0) still lists `docs/screenshot.png`.
 
 ## Quick start
 
-1. Save `gaming-pc-setup-universal.bat` and open it on Windows 10 or Windows 11.
+1. Save `pc-ready-kit.bat` and open it on Windows 10 or Windows 11.
 2. Choose **Hardware scan only** and click **Run**. Open the report to see device details, controllers and installed drivers.
 3. Choose **Preview changes** to review the privacy and Windows preferences. Approve the Windows administrator prompt when you choose an install, repair, settings change or undo.
 
@@ -30,21 +34,21 @@ App installation uses [WinGet in Windows App Installer](https://learn.microsoft.
 | **VLC, 7-Zip and HWiNFO** | Installs or updates those utilities. **Hardware scan + VLC** scans first and installs VLC. |
 | **Full PC setup** | Runs a hardware inventory and Defender quick scan, checks Windows Update, applies privacy settings, removes eligible optional Windows apps and installs the gaming and utility bundle, including Speccy. Bitwarden, Tailscale and NVDA are not part of this bundle. |
 
-Before Full PC setup, Privacy and debloat, app installs, HWiNFO install, repair and driver installs, Setup tries to create a System Restore point. If System Protection is off, or Windows has already created a restore point in about the last 24 hours, Setup writes that in the report and continues. It does not turn System Protection on, and it does not change how often Windows allows a new point.
+Before Full PC setup, Privacy and debloat, app installs, HWiNFO install, repair and driver installs, PC Ready Kit tries to create a System Restore point. If System Protection is off, or Windows has already created a restore point in about the last 24 hours, PC Ready Kit writes that in the report and continues. It does not turn System Protection on, and it does not change how often Windows allows a new point.
 
-Setup saves its reports locally. Read-only runs use your temporary folder. Administrator actions use a protected folder under `%SystemRoot%\Temp` with read access for the account that started Setup. Windows Update, Defender updates and app installers use their normal online services when chosen. Windows diagnostic data limits vary by edition.
+PC Ready Kit saves its reports locally. Read-only runs use your temporary folder. Administrator actions use a protected folder under `%SystemRoot%\Temp` with read access for the account that started PC Ready Kit. Windows Update, Defender updates and app installers use their normal online services when chosen. Windows diagnostic data limits vary by edition.
 
 The setup report displays the memory speed reported by Windows. Check the DIMM label, motherboard specifications or BIOS to confirm supported XMP or EXPO profiles.
 
 ## Console mode
 
-`gaming-pc-setup-universal.bat /console` runs in the terminal without the window. With no mode, it runs **Hardware scan only**. That scan is read-only. It does not open Windows Update or Notepad.
+`pc-ready-kit.bat /console` runs in the terminal without the window. With no mode, it runs **Hardware scan only**. That scan is read-only. It does not open Windows Update or Notepad.
 
 ```text
-gaming-pc-setup-universal.bat /console
-gaming-pc-setup-universal.bat /console hardware
-gaming-pc-setup-universal.bat /console full
-gaming-pc-setup-universal.bat /console help
+pc-ready-kit.bat /console
+pc-ready-kit.bat /console hardware
+pc-ready-kit.bat /console full
+pc-ready-kit.bat /console help
 ```
 
 `/console full` is the earlier console behavior: Full PC setup, then Windows Update settings and the report in Notepad. Other console modes print the report path and wait. Modes that change the PC still need administrator approval.
@@ -59,15 +63,15 @@ The window uses Segoe UI at 12 point, with a larger layout so labels and buttons
 
 Buttons and the run-mode list have Alt-key shortcuts. Alt+M moves to the run mode, Alt+R runs it, and Alt+P previews changes. Every button, checkbox list and app list has an accessible name and a description. Tab order follows the screen: sensors, run mode, tweaks, preview, high contrast, progress, Run, the report and driver actions, then the log.
 
-Status text and progress milestones are exposed to screen readers such as NVDA and Narrator. NVDA is only an optional app in Choose apps. Setup never installs it on its own, in Full PC setup, or in any other mode.
+Status text and progress milestones are exposed to screen readers such as NVDA and Narrator. NVDA is only an optional app in Choose apps. PC Ready Kit never installs it on its own, in Full PC setup, or in any other mode.
 
 ## Live temperatures
 
-**Install / connect HWiNFO** opens an installed copy or installs it through WinGet. Open HWiNFO Sensors Settings and enable **Shared Memory Support** if needed. Setup reads the local sensor feed automatically when HWiNFO makes it available. **Use CSV log** connects an active sensor CSV file. Shared memory in the free edition of HWiNFO is time-limited. [HWiNFO licensing](https://www.hwinfo.com/licenses/)
+**Install / connect HWiNFO** opens an installed copy or installs it through WinGet. Open HWiNFO Sensors Settings and enable **Shared Memory Support** if needed. PC Ready Kit reads the local sensor feed automatically when HWiNFO makes it available. **Use CSV log** connects an active sensor CSV file. Shared memory in the free edition of HWiNFO is time-limited. [HWiNFO licensing](https://www.hwinfo.com/licenses/)
 
 ## Recommended extras
 
-Setup does not install these.
+PC Ready Kit does not install these.
 
 - [Grok Bot](https://grok.com/bot/download) has no WinGet package. The **Grok Bot** button opens this download page in your browser.
 
@@ -80,7 +84,7 @@ python tools/build.py
 python tools/build.py --check
 ```
 
-The builder embeds the source and preserves the standalone batch's Windows line endings. A batch built from this repository should match [SHA256SUMS.txt](SHA256SUMS.txt). That file uses the release attachment names `gaming-pc-setup-universal.bat` and `screenshot.png`.
+The builder embeds the source and preserves the standalone batch's Windows line endings. A batch built from this repository should match [SHA256SUMS.txt](SHA256SUMS.txt). That file uses the attachment names `pc-ready-kit.bat` and `screenshot.png`.
 
 Run `powershell.exe -NoProfile -File tests/Smoke.ps1` from an administrator Windows PowerShell session in a disposable Windows VM. The smoke test checks the packaged app, read-only actions, and privacy apply and undo using temporary registry keys.
 

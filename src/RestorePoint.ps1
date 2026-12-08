@@ -13,7 +13,7 @@ function New-SetupRestorePoint {
     $type = if ($runMode -eq 'install-drivers') { 'DEVICE_DRIVER_INSTALL' }
         elseif ($runMode -in @('apps','utilities','hardware-vlc','hwinfo')) { 'APPLICATION_INSTALL' }
         else { 'MODIFY_SETTINGS' }
-    $description = "Gaming PC Setup before $runMode"
+    $description = "PC Ready Kit before $runMode"
     if ($description.Length -gt 64) { $description = $description.Substring(0, 64) }
     $warnings = $null
     $created = $false

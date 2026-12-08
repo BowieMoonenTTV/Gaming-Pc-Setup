@@ -19,13 +19,18 @@ if ($runMode -in @('full','hardware-vlc','utilities','install-drivers','repair',
 
 $folder = $env:GAMING_PC_SETUP_DIR
 if (-not $folder) {
-    $folder = Join-Path $env:TEMP "gaming-pc-$(Get-Date -Format yyyyMMdd-HHmmss)-$PID"
+    $folder = Join-Path $env:TEMP "pc-ready-kit-$(Get-Date -Format yyyyMMdd-HHmmss)-$PID"
     New-Item -Path $folder -ItemType Directory | Out-Null
 }
 $report = Join-Path $folder 'report.txt'
 $undo = Join-Path $folder 'undo-privacy.reg'
 $selectedTweaks = @($env:GAMING_PC_TWEAKS -split ';' | Where-Object { $_ })
-Set-Content -LiteralPath $report -Value "Gaming PC setup report - $runMode" -Encoding UTF8
+Set-Content -LiteralPath $report -Value @(
+    "PC Ready Kit report - $runMode"
+    'Set up. Tune up. Game on.'
+    'by COGI Industries'
+    'Gaming PC setup and repair for Windows'
+) -Encoding UTF8
 $issues = [Collections.Generic.List[string]]::new()
 
 function Report($value) {

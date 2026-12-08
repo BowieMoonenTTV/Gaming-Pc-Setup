@@ -1,6 +1,6 @@
 @echo off
 setlocal DisableDelayedExpansion
-title Gaming PC Setup
+title PC Ready Kit
 set "GAMING_PC_SETUP_FILE=%~f0"
 set "GAMING_PC_SETUP_DIR="
 set "GAMING_PC_SETUP_MODE="
@@ -36,7 +36,10 @@ if /i "%GAMING_PC_SETUP_MODE%"=="privacy" set "GAMING_PC_KNOWN=1"
 if /i "%GAMING_PC_SETUP_MODE%"=="hwinfo" set "GAMING_PC_KNOWN=1"
 if /i "%GAMING_PC_SETUP_MODE%"=="undo" set "GAMING_PC_KNOWN=1"
 if not defined GAMING_PC_KNOWN goto consolebad
-echo Gaming PC Setup console mode: %GAMING_PC_SETUP_MODE%
+echo PC Ready Kit console mode: %GAMING_PC_SETUP_MODE%
+echo Set up. Tune up. Game on.
+echo by COGI Industries
+echo Gaming PC setup and repair for Windows
 "%SETUP_POWERSHELL%" -NoLogo -NoProfile -Command "$text=Get-Content -LiteralPath $env:GAMING_PC_SETUP_FILE -Raw; $engine=($text -split '(?m)^:SETUP_GUI\r?$',2)[0]; $parts=$engine -split '(?m)^:SETUP_ENGINE\r?$',2; & ([scriptblock]::Create($parts[1]))"
 set "SETUP_RESULT=%ERRORLEVEL%"
 echo(
@@ -49,7 +52,10 @@ echo(
 pause
 exit /b 1
 :consolehelp
-echo Gaming PC Setup text mode.
+echo PC Ready Kit text mode.
+echo Set up. Tune up. Game on.
+echo by COGI Industries
+echo Gaming PC setup and repair for Windows
 echo.
 echo Default: hardware
 echo A hardware scan is read-only. It does not change Windows, and it does not open Windows Update or Notepad.

@@ -133,17 +133,17 @@ public sealed class SetupWindow : Form
         Font = new Font("Segoe UI", 12F);
         AutoScaleDimensions = new SizeF(96F, 96F);
         AutoScaleMode = AutoScaleMode.Dpi;
-        Text = "Gaming PC Setup";
-        AccessibleName = "Gaming PC Setup";
-        AccessibleDescription = "Hardware inventory, driver review, app installs and Windows repair.";
+        Text = "PC Ready Kit";
+        AccessibleName = "PC Ready Kit";
+        AccessibleDescription = "Set up. Tune up. Game on. by COGI Industries. Gaming PC setup and repair for Windows.";
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(960, 640);
+        ClientSize = new Size(960, 680);
         ForeColor = ink;
         BackColor = background;
 
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Tag = "plain" };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 72F));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 112F));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 156F));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 132F));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 92F));
@@ -152,21 +152,31 @@ public sealed class SetupWindow : Form
         Controls.Add(layout);
 
         var header = new TableLayoutPanel {
-            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty,
-            Padding = new Padding(16, 8, 16, 4), BackColor = indigo, Tag = "header"
+            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = Padding.Empty,
+            Padding = new Padding(16, 6, 16, 2), BackColor = indigo, Tag = "header"
         };
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-        header.RowStyles.Add(new RowStyle(SizeType.Percent, 58F));
-        header.RowStyles.Add(new RowStyle(SizeType.Percent, 42F));
+        header.RowStyles.Add(new RowStyle(SizeType.Percent, 34F));
+        header.RowStyles.Add(new RowStyle(SizeType.Percent, 22F));
+        header.RowStyles.Add(new RowStyle(SizeType.Percent, 22F));
+        header.RowStyles.Add(new RowStyle(SizeType.Percent, 22F));
         header.Controls.Add(new Label {
-            Text = "Gaming PC Setup", Dock = DockStyle.Fill, Margin = Padding.Empty,
+            Text = "PC Ready Kit", Dock = DockStyle.Fill, Margin = Padding.Empty,
             ForeColor = ink, Font = new Font(Font.FontFamily, 20F, FontStyle.Bold),
-            AccessibleName = "Gaming PC Setup"
+            AccessibleName = "PC Ready Kit"
         }, 0, 0);
         header.Controls.Add(new Label {
-            Text = "Hardware inventory, driver review and Windows repair",
-            Dock = DockStyle.Fill, Margin = Padding.Empty, ForeColor = muted, Tag = "muted"
+            Text = "Set up. Tune up. Game on.", Dock = DockStyle.Fill, Margin = Padding.Empty,
+            ForeColor = muted, Tag = "muted", AccessibleName = "Set up. Tune up. Game on."
         }, 0, 1);
+        header.Controls.Add(new Label {
+            Text = "by COGI Industries", Dock = DockStyle.Fill, Margin = Padding.Empty,
+            ForeColor = muted, Tag = "muted", AccessibleName = "by COGI Industries"
+        }, 0, 2);
+        header.Controls.Add(new Label {
+            Text = "Gaming PC setup and repair for Windows", Dock = DockStyle.Fill, Margin = Padding.Empty,
+            ForeColor = muted, Tag = "muted", AccessibleName = "Gaming PC setup and repair for Windows"
+        }, 0, 3);
         layout.Controls.Add(header, 0, 0);
 
         var dashboard = new TableLayoutPanel {
