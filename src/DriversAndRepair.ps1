@@ -88,6 +88,7 @@ function Install-SelectedDrivers {
 function Invoke-WindowsRepair {
     param([string]$Program, [string[]]$Arguments, [string]$Label)
     $file = Join-Path (Join-Path $env:SystemRoot 'System32') $Program
+    $ErrorActionPreference = 'Continue'
     & $file @Arguments 2>&1 | ForEach-Object {
         $line = ([string]$_).Replace([string][char]0, '')
         Write-Host $line
@@ -98,6 +99,7 @@ function Invoke-WindowsRepair {
         }
     }
     $code = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
     if ($code -eq 3010) { Report 'Windows requested a restart to complete repair.' }
     elseif ($code -ne 0) { throw "$Program exit code $code. See the output in this report." }
 }
@@ -128,7 +130,7 @@ function Restore-RegistryBackup {
     if ($digest -cne $env:GAMING_PC_UNDO_DIGEST) { throw 'The registry backup changed after setup.' }
     $copy = Join-Path $folder 'restore.reg'
     [IO.File]::WriteAllBytes($copy,$backup)
-    & (Join-Path $env:SystemRoot 'System32\reg.exe') import $copy
-    if ($LASTEXITCODE -ne 0) { throw "Registry import returned $LASTEXITCODE." }
+    $reg = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\reg.exe') -ArgumentList ('import "{0}"' -f $copy) -NoNewWindow -Wait -PassThru
+    if ($reg.ExitCode -ne 0) { throw "Registry import returned $($reg.ExitCode)." }
     Report 'Registry settings restored. Sign out to refresh Windows preferences.'
 }

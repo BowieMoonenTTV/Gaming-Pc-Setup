@@ -1,2 +1,2 @@
-47404c55ed35e6bbf946ea5212cc8ab2dc54edff1cf7f66d1a94730a0eae2132  gaming-pc-setup-universal.bat
+364efa7f1cc1cc9127d7b6867efb6a764f439c3e39684de98cd28ca5759697ee  gaming-pc-setup-universal.bat
 7ddf7e52e6fca88422173ec290c2f1b0678d151014b0a03247cdd3242031f01f  docs/screenshot.png

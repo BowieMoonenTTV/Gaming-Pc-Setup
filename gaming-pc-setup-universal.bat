@@ -409,6 +409,7 @@ function Install-SelectedDrivers {
 function Invoke-WindowsRepair {
     param([string]$Program, [string[]]$Arguments, [string]$Label)
     $file = Join-Path (Join-Path $env:SystemRoot 'System32') $Program
+    $ErrorActionPreference = 'Continue'
     & $file @Arguments 2>&1 | ForEach-Object {
         $line = ([string]$_).Replace([string][char]0, '')
         Write-Host $line
@@ -419,6 +420,7 @@ function Invoke-WindowsRepair {
         }
     }
     $code = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
     if ($code -eq 3010) { Report 'Windows requested a restart to complete repair.' }
     elseif ($code -ne 0) { throw "$Program exit code $code. See the output in this report." }
 }
@@ -449,8 +451,8 @@ function Restore-RegistryBackup {
     if ($digest -cne $env:GAMING_PC_UNDO_DIGEST) { throw 'The registry backup changed after setup.' }
     $copy = Join-Path $folder 'restore.reg'
     [IO.File]::WriteAllBytes($copy,$backup)
-    & (Join-Path $env:SystemRoot 'System32\reg.exe') import $copy
-    if ($LASTEXITCODE -ne 0) { throw "Registry import returned $LASTEXITCODE." }
+    $reg = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\reg.exe') -ArgumentList ('import "{0}"' -f $copy) -NoNewWindow -Wait -PassThru
+    if ($reg.ExitCode -ne 0) { throw "Registry import returned $($reg.ExitCode)." }
     Report 'Registry settings restored. Sign out to refresh Windows preferences.'
 }
 
@@ -467,7 +469,8 @@ function Install-Apps([string[]]$ids) {
         $source = if ($id -eq '9PGW18NPBZV5') { 'msstore' } else { 'winget' }
         Write-Host ">>> Installing or updating $id"
         try {
-            & $winget install --id $id --exact --source $source --silent --disable-interactivity --accept-source-agreements --accept-package-agreements |
+            $ErrorActionPreference = 'Continue'
+            & $winget install --id $id --exact --source $source --silent --disable-interactivity --accept-source-agreements --accept-package-agreements 2>&1 |
                 ForEach-Object {
                     $line = [string]$_
                     Write-Host $line
@@ -484,6 +487,8 @@ function Install-Apps([string[]]$ids) {
             else { Report "$id already installed or has no applicable update." }
         } catch {
             Record-Issue "$id - $($_.Exception.Message)"
+        } finally {
+            $ErrorActionPreference = 'Stop'
         }
     }
 }
@@ -1712,7 +1717,7 @@ foreach ($rule in $expected) {
             }
         }
 
-        var command = new StringBuilder("$ErrorActionPreference='Stop';\n");
+        var command = new StringBuilder("$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue';\n");
         SetVariable(command, "GAMING_PC_SETUP_FILE", batch);
         SetVariable(command, "GAMING_PC_SETUP_DIR", directory);
         SetVariable(command, "GAMING_PC_SETUP_MODE", mode);

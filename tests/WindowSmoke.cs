@@ -115,6 +115,14 @@ public static class WindowSmoke
             var log = File.Exists(logPath) ? File.ReadAllText(logPath) : "";
             if (stdout != null) { log += stdout.Result; }
             if (stderr != null) { log += stderr.Result; }
+            var report = Path.Combine(folder, "report.txt");
+            if (worker.ExitCode != expectedExit && File.Exists(report))
+            {
+                foreach (var line in File.ReadLines(report))
+                {
+                    if (line.StartsWith("Needs attention - ", StringComparison.Ordinal)) { log += "\n" + line; }
+                }
+            }
             Require(worker.ExitCode == expectedExit, mode + " exited with " + worker.ExitCode + "\n" + log);
             return log;
         }

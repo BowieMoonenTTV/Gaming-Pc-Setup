@@ -86,7 +86,7 @@ foreach ($rule in $expected) {
             }
         }
 
-        var command = new StringBuilder("$ErrorActionPreference='Stop';\n");
+        var command = new StringBuilder("$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue';\n");
         SetVariable(command, "GAMING_PC_SETUP_FILE", batch);
         SetVariable(command, "GAMING_PC_SETUP_DIR", directory);
         SetVariable(command, "GAMING_PC_SETUP_MODE", mode);

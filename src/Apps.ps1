@@ -11,7 +11,8 @@ function Install-Apps([string[]]$ids) {
         $source = if ($id -eq '9PGW18NPBZV5') { 'msstore' } else { 'winget' }
         Write-Host ">>> Installing or updating $id"
         try {
-            & $winget install --id $id --exact --source $source --silent --disable-interactivity --accept-source-agreements --accept-package-agreements |
+            $ErrorActionPreference = 'Continue'
+            & $winget install --id $id --exact --source $source --silent --disable-interactivity --accept-source-agreements --accept-package-agreements 2>&1 |
                 ForEach-Object {
                     $line = [string]$_
                     Write-Host $line
@@ -28,6 +29,8 @@ function Install-Apps([string[]]$ids) {
             else { Report "$id already installed or has no applicable update." }
         } catch {
             Record-Issue "$id - $($_.Exception.Message)"
+        } finally {
+            $ErrorActionPreference = 'Stop'
         }
     }
 }
