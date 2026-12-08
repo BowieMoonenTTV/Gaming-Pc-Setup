@@ -6,17 +6,17 @@ by COGI Industries
 
 Gaming PC setup and repair for Windows. A standalone utility for hardware inventory, driver review, app installs, privacy settings and repair.
 
-[Download the v0.1.0 Windows batch](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases/download/v0.1.0/gaming-pc-setup-universal.bat) · [Releases](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases) · [SHA-256 checksum](SHA256SUMS.txt)
+[Download v0.1.0 Preview](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases/download/v0.1.0/gaming-pc-setup-universal.bat) · [Releases](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases) · [SHA-256 checksum](SHA256SUMS.txt)
 
 ![PC Ready Kit on the hardware scan screen with sample specifications and temperatures](docs/screenshot.png)
 
-Download the batch from the [PC Ready Kit release](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases). Do not use the raw file on `main` as the copy you run. The published v0.1.0 attachment is still named `gaming-pc-setup-universal.bat`. This repository builds `pc-ready-kit.bat`, which is the name a later release will attach.
+[Download v0.1.0 Preview](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases/download/v0.1.0/gaming-pc-setup-universal.bat) is the file to run. Do not use the raw file on `main`. That attachment is named `gaming-pc-setup-universal.bat`. This repository builds `pc-ready-kit.bat`, which is the name a later release will attach.
 
 [SHA256SUMS.txt](SHA256SUMS.txt) in [BowieMoonenTTV/PC-Ready-Kit](https://github.com/BowieMoonenTTV/PC-Ready-Kit) lists `pc-ready-kit.bat` and `screenshot.png`. Put those two files next to the checksum file and run `sha256sum --check SHA256SUMS.txt`. On Windows, `Get-FileHash .\pc-ready-kit.bat -Algorithm SHA256` should match the `pc-ready-kit.bat` line. The checksum already attached to [v0.1.0](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases/tag/v0.1.0) still lists `docs/screenshot.png`.
 
 ## Quick start
 
-1. Save `pc-ready-kit.bat` and open it on Windows 10 or Windows 11.
+1. Use **Download v0.1.0 Preview** and open `gaming-pc-setup-universal.bat` on Windows 10 or Windows 11.
 2. Choose **Hardware scan only** and click **Run**. Open the report to see device details, controllers and installed drivers.
 3. Choose **Preview changes** to review the privacy and Windows preferences. Approve the Windows administrator prompt when you choose an install, repair, settings change or undo.
 
@@ -42,7 +42,7 @@ The setup report displays the memory speed reported by Windows. Check the DIMM l
 
 ## Console mode
 
-`pc-ready-kit.bat /console` runs in the terminal without the window. With no mode, it runs **Hardware scan only**. That scan is read-only. It does not open Windows Update or Notepad.
+`pc-ready-kit.bat /console` runs a build from this repository in the terminal without the window. The v0.1.0 preview file is `gaming-pc-setup-universal.bat`. With no mode, `/console` on `pc-ready-kit.bat` runs **Hardware scan only**. That scan is read-only. It does not open Windows Update or Notepad.
 
 ```text
 pc-ready-kit.bat /console
