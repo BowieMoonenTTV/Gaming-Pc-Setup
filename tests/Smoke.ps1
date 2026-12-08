@@ -126,7 +126,7 @@ function Report($value) { Add-Content -LiteralPath $script:report -Value ($value
 $runMode = 'privacy'
 try {
     function Checkpoint-Computer {
-        [CmdletBinding()] param($Description, $RestorePointType)
+        param($Description, $RestorePointType, $Confirm, $WarningVariable, $WarningAction, $ErrorAction)
         throw 'The System Restore service is disabled.'
     }
     Set-Content -LiteralPath $script:report -Value ''
@@ -137,8 +137,8 @@ try {
     }
 
     function Checkpoint-Computer {
-        [CmdletBinding()] param($Description, $RestorePointType)
-        Write-Warning 'A new system restore point cannot be created because one has already been created within the past 1440 minutes.'
+        param($Description, $RestorePointType, $Confirm, $WarningVariable, $WarningAction, $ErrorAction)
+        throw 'A new system restore point cannot be created because one has already been created within the past 1440 minutes. The default value is 1440 (24 hours).'
     }
     Set-Content -LiteralPath $script:report -Value ''
     New-SetupRestorePoint
@@ -148,7 +148,7 @@ try {
     }
 
     function Checkpoint-Computer {
-        [CmdletBinding()] param($Description, $RestorePointType)
+        param($Description, $RestorePointType, $Confirm, $WarningVariable, $WarningAction, $ErrorAction)
         throw 'Disk full while writing the restore point.'
     }
     Set-Content -LiteralPath $script:report -Value ''
@@ -158,7 +158,7 @@ try {
 
     $script:checkpointCalls = 0
     function Checkpoint-Computer {
-        [CmdletBinding()] param($Description, $RestorePointType)
+        param($Description, $RestorePointType, $Confirm, $WarningVariable, $WarningAction, $ErrorAction)
         $script:checkpointCalls++
         if ($Description -notmatch 'privacy') { throw "Unexpected restore description: $Description" }
         if ($RestorePointType -ne 'MODIFY_SETTINGS') { throw "Unexpected restore type: $RestorePointType" }
