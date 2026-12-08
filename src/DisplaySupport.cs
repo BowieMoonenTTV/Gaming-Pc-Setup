@@ -7,10 +7,32 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
+internal sealed class LiveLabel : Label
+{
+    internal void SetText(string message, string accessibleName, bool announce)
+    {
+        if (message == null) { message = ""; }
+        if (accessibleName == null) { accessibleName = message; }
+        var changed = Text != message || AccessibleName != accessibleName;
+        Text = message;
+        AccessibleName = accessibleName;
+        if (announce && changed && IsHandleCreated)
+        {
+            AccessibilityNotifyClients(AccessibleEvents.NameChange, -1);
+        }
+    }
+
+    internal void Announce()
+    {
+        if (!IsHandleCreated) { return; }
+        AccessibilityNotifyClients(AccessibleEvents.NameChange, -1);
+    }
+}
+
 internal sealed class ProgressTrack : Control
 {
-    private readonly Color fill;
-    private readonly Color empty;
+    private Color fill;
+    private Color empty;
     private int marker;
     private bool waiting;
 
@@ -21,7 +43,24 @@ internal sealed class ProgressTrack : Control
         this.fill = fill;
         this.empty = empty;
         AccessibleName = "Setup progress";
+        AccessibleDescription = "Shows how far the current run has gone.";
+        AccessibleRole = AccessibleRole.ProgressBar;
+        TabStop = true;
         DoubleBuffered = true;
+    }
+
+    internal void SetColors(Color fill, Color empty)
+    {
+        this.fill = fill;
+        this.empty = empty;
+        Invalidate();
+    }
+
+    internal void Announce()
+    {
+        if (!IsHandleCreated) { return; }
+        AccessibilityNotifyClients(AccessibleEvents.ValueChange, -1);
+        AccessibilityNotifyClients(AccessibleEvents.NameChange, -1);
     }
 
     internal void Tick(bool busy)
@@ -29,6 +68,32 @@ internal sealed class ProgressTrack : Control
         waiting = busy;
         if (busy) { marker = (marker + 1) % 10; }
         Invalidate();
+    }
+
+    protected override AccessibleObject CreateAccessibilityInstance()
+    {
+        return new ProgressAccessibility(this);
+    }
+
+    private sealed class ProgressAccessibility : ControlAccessibleObject
+    {
+        private readonly ProgressTrack track;
+
+        internal ProgressAccessibility(ProgressTrack track) : base(track)
+        {
+            this.track = track;
+        }
+
+        public override AccessibleRole Role
+        {
+            get { return AccessibleRole.ProgressBar; }
+        }
+
+        public override string Value
+        {
+            get { return track.Percent.ToString(CultureInfo.InvariantCulture) + " percent"; }
+            set { }
+        }
     }
 
     protected override void OnPaint(PaintEventArgs e)

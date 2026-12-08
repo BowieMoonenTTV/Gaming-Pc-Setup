@@ -41,7 +41,8 @@ function Install-SelectedApps {
         '9PGW18NPBZV5', 'PrismLauncher.PrismLauncher', 'NexusMods.Vortex',
         'OBSProject.OBSStudio', 'Mozilla.Firefox', 'Spotify.Spotify',
         'TheDocumentFoundation.LibreOffice', 'Notepad++.Notepad++',
-        'VideoLAN.VLC', '7zip.7zip', 'REALiX.HWiNFO'
+        'VideoLAN.VLC', '7zip.7zip', 'REALiX.HWiNFO', 'Piriform.Speccy',
+        'Bitwarden.Bitwarden', 'Tailscale.Tailscale', 'NVAccess.NVDA'
     )
     $requested = @($env:GAMING_PC_SELECTED_APPS -split ';' | Where-Object { $_ })
     if (-not $requested.Count -or @($requested | Where-Object { $_ -notin $catalog }).Count) {

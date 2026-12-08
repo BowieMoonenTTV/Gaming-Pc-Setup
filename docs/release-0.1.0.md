@@ -1,3 +1,11 @@
+# PC Ready Kit
+
+Set up. Tune up. Game on.
+
+by COGI Industries
+
+Gaming PC setup and repair for Windows.
+
 This preview adds a standalone app picker, HWiNFO auto-connect and administrator approval at the point of change.
 
 - Choose apps to install from gaming, streaming and productivity options. Every app starts unchecked.

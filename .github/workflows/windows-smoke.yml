@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_preview:
-        description: Publish the v0.1.0 preview after the Windows smoke test passes
+        description: Publish the v0.1.0 preview. This manual input is the only publish trigger.
         type: boolean
         default: false
 
@@ -14,6 +14,23 @@ permissions:
   contents: read
 
 jobs:
+  checksums:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check release attachment checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="${RUNNER_TEMP}/release-assets"
+          mkdir -p "$stage"
+          cp pc-ready-kit.bat SHA256SUMS.txt "$stage/"
+          cp docs/screenshot.png "$stage/screenshot.png"
+          (cd "$stage" && sha256sum --check SHA256SUMS.txt)
+
   smoke:
     runs-on: windows-2025
     timeout-minutes: 12
@@ -35,13 +52,15 @@ jobs:
           Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "tested_on=$tested" -Encoding UTF8
           Get-Content -LiteralPath $matrix | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding UTF8
 
+  # A commit message must not publish. Only a manual run on main, with the
+  # publish_preview input turned on, can create the preview release.
   preview-release:
     needs: smoke
     if: >-
-      github.repository == 'BowieMoonenTTV/Gaming-Pc-Setup' &&
+      github.repository == 'BowieMoonenTTV/PC-Ready-Kit' &&
       github.ref == 'refs/heads/main' &&
-      ((github.event_name == 'workflow_dispatch' && inputs.publish_preview) ||
-      (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Publish Gaming PC Setup v0.1.0 preview')))
+      github.event_name == 'workflow_dispatch' &&
+      inputs.publish_preview
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -58,7 +77,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sha256sum --check SHA256SUMS.txt
+          stage="$RUNNER_TEMP/release-assets"
+          mkdir -p "$stage"
+          cp pc-ready-kit.bat SHA256SUMS.txt "$stage/"
+          cp docs/screenshot.png "$stage/screenshot.png"
+          (cd "$stage" && sha256sum --check SHA256SUMS.txt)
           if gh release view v0.1.0 --json tagName >/dev/null 2>&1; then
             echo 'The v0.1.0 preview already exists.'
             exit 0
@@ -66,5 +89,6 @@ jobs:
           notes="$RUNNER_TEMP/preview-notes.md"
           cat docs/release-0.1.0.md > "$notes"
           printf '\n%s\n' "$TESTED_ON" >> "$notes"
-          gh release create v0.1.0 --target "$GITHUB_SHA" --title 'Gaming PC Setup v0.1.0 Preview' \
-            --prerelease --notes-file "$notes" gaming-pc-setup-universal.bat SHA256SUMS.txt docs/screenshot.png
+          gh release create v0.1.0 --target "$GITHUB_SHA" --title 'PC Ready Kit v0.1.0 Preview' \
+            --prerelease --notes-file "$notes" \
+            "$stage/pc-ready-kit.bat" "$stage/SHA256SUMS.txt" "$stage/screenshot.png"

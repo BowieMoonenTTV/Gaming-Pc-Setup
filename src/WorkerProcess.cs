@@ -27,7 +27,7 @@ internal static class WorkerProcess
         var root = elevated
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp")
             : Path.GetTempPath();
-        var path = Path.Combine(root, "gaming-pc-" + Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(root, "pc-ready-kit-" + Guid.NewGuid().ToString("N"));
         if (!elevated) { Directory.CreateDirectory(path); }
         return path;
     }
