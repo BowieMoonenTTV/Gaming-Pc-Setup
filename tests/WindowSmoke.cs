@@ -150,7 +150,8 @@ public static class WindowSmoke
             if (child is Button || child is ComboBox || child is ProgressTrack)
             {
                 if (child is Button) { buttons++; }
-                var box = parent.AutoScroll ? parent.DisplayRectangle : parent.ClientRectangle;
+                var scrollable = parent as ScrollableControl;
+            var box = scrollable != null && scrollable.AutoScroll ? scrollable.DisplayRectangle : parent.ClientRectangle;
             if (child.Left < box.Left - 1 || child.Top < box.Top - 1 ||
                     child.Right > box.Right + 2 ||
                     child.Bottom > box.Bottom + 2)
