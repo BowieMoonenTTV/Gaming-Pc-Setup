@@ -89,13 +89,94 @@ try {
     if ($_.Exception.Message -ne 'Choose one or more apps from the setup catalog.') { throw }
 }
 Remove-Item Env:GAMING_PC_SELECTED_APPS
-Write-Host 'Catalog selection, Run labels and synthetic HWiNFO samples passed.'
+$env:GAMING_PC_SELECTED_APPS = 'NVAccess.NVDA;Bitwarden.Bitwarden;Tailscale.Tailscale;Piriform.Speccy'
+Install-SelectedApps
+if (($observed -join ';') -cne 'Piriform.Speccy;Bitwarden.Bitwarden;Tailscale.Tailscale;NVAccess.NVDA') {
+    throw "Optional apps were not kept in catalog order: $($observed -join ';')"
+}
+Remove-Item Env:GAMING_PC_SELECTED_APPS
+$modes = Get-Content -LiteralPath (Join-Path $root 'src\RunModes.ps1') -Raw
+if ($modes -match 'NVAccess\.NVDA') { throw 'NVDA must stay opt-in and must not be installed by a setup mode.' }
+if ($modes -notmatch 'Piriform\.Speccy') { throw 'Speccy must stay in Full PC setup.' }
+function Assert-RestorePointMode([string]$name, [bool]$expected) {
+    $match = [regex]::Match($modes, "(?ms)^    '$([regex]::Escape($name))' \{.*?\r?\n    \}")
+    if (-not $match.Success) { throw "Could not find mode $name." }
+    $has = $match.Value -match '\$restorePointStep'
+    if ($has -ne $expected) { throw "Mode $name restore point is $has, expected $expected." }
+}
+foreach ($name in @('full','privacy','apps','utilities','hardware-vlc','hwinfo','repair','install-drivers')) {
+    Assert-RestorePointMode $name $true
+}
+foreach ($name in @('overview','hardware','drivers','preview','undo')) {
+    Assert-RestorePointMode $name $false
+}
+if ($engine -notmatch "runMode = 'hardware'") { throw 'A missing mode should fall back to a hardware scan.' }
+if ($engine -match "runMode = 'full'") { throw 'The engine must not default to Full PC setup.' }
+if ($bundle -notmatch 'set "GAMING_PC_SETUP_MODE=hardware"') { throw 'Console mode should default to hardware.' }
+if ($bundle -notmatch "runMode -eq 'full'") { throw 'Console full setup should still be able to open Windows Update.' }
+Write-Host 'Catalog selection, opt-in apps, restore-point coverage and console default passed.'
+
+. (Join-Path $root 'src\RestorePoint.ps1')
+$restoreRoot = Join-Path ([IO.Path]::GetTempPath()) ('gaming-pc-restore-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $restoreRoot | Out-Null
+$script:report = Join-Path $restoreRoot 'report.txt'
+function Report($value) { Add-Content -LiteralPath $script:report -Value ($value | Out-String -Width 220) }
+$runMode = 'privacy'
+try {
+    function Checkpoint-Computer {
+        [CmdletBinding()] param($Description, $RestorePointType)
+        throw 'The System Restore service is disabled.'
+    }
+    Set-Content -LiteralPath $script:report -Value ''
+    New-SetupRestorePoint
+    $text = Get-Content -LiteralPath $script:report -Raw
+    if ($text -notmatch 'System Protection is off' -or $text -notmatch 'Setup will continue') {
+        throw "Expected a System Protection skip. $text"
+    }
+
+    function Checkpoint-Computer {
+        [CmdletBinding()] param($Description, $RestorePointType)
+        Write-Warning 'A new system restore point cannot be created because one has already been created within the past 1440 minutes.'
+    }
+    Set-Content -LiteralPath $script:report -Value ''
+    New-SetupRestorePoint
+    $text = Get-Content -LiteralPath $script:report -Raw
+    if ($text -notmatch '24 hours' -or $text -match 'Created a system restore point') {
+        throw "Expected the 24-hour limit to be logged without claiming success. $text"
+    }
+
+    function Checkpoint-Computer {
+        [CmdletBinding()] param($Description, $RestorePointType)
+        throw 'Disk full while writing the restore point.'
+    }
+    Set-Content -LiteralPath $script:report -Value ''
+    New-SetupRestorePoint
+    $text = Get-Content -LiteralPath $script:report -Raw
+    if ($text -notmatch 'Setup will continue') { throw "An unexpected restore error should not stop setup. $text" }
+
+    $script:checkpointCalls = 0
+    function Checkpoint-Computer {
+        [CmdletBinding()] param($Description, $RestorePointType)
+        $script:checkpointCalls++
+        if ($Description -notmatch 'privacy') { throw "Unexpected restore description: $Description" }
+        if ($RestorePointType -ne 'MODIFY_SETTINGS') { throw "Unexpected restore type: $RestorePointType" }
+    }
+    Set-Content -LiteralPath $script:report -Value ''
+    New-SetupRestorePoint
+    $text = Get-Content -LiteralPath $script:report -Raw
+    if ($script:checkpointCalls -ne 1 -or $text -notmatch 'Created a system restore point') {
+        throw "Expected one restore point. $text"
+    }
+    Write-Host 'Restore point skip, limit and success handling passed.'
+} finally {
+    Remove-Item -LiteralPath $restoreRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 $os = Get-CimInstance Win32_OperatingSystem
 $arch = $env:PROCESSOR_ARCHITECTURE
 $matrix = @(
     "Windows CI passed on $($os.Caption), build $($os.BuildNumber), $arch GitHub-hosted VM."
-    'The smoke test covered packaged hardware scan and privacy preview, registry apply/undo on temporary test keys, Run labels, app selection and HWiNFO sample decoding.'
+    'The smoke test covered packaged hardware scan and privacy preview, registry apply/undo on temporary test keys, Run labels, app selection including opt-in Speccy, Bitwarden, Tailscale and NVDA, restore-point skip and success handling, the console hardware default, window font, high contrast, accessible names and HWiNFO sample decoding.'
 )
 $matrix | Write-Host
 if ($MatrixReport) { Set-Content -LiteralPath $MatrixReport -Value $matrix -Encoding UTF8 }

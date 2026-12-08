@@ -39,7 +39,9 @@ foreach ($step in $steps) {
 }
 Write-Host "Report saved to $report"
 Write-Host "Issues recorded $($issues.Count)"
-if (-not $env:GAMING_PC_SETUP_DIR) {
+# Console runs have no setup directory. Only a full setup opens Windows Update and Notepad.
+# Other console modes, including the hardware-scan default, leave those windows alone.
+if (-not $env:GAMING_PC_SETUP_DIR -and $runMode -eq 'full') {
     Start-Process 'ms-settings:windowsupdate' -ErrorAction Continue
     Start-Process notepad.exe -ArgumentList ('"{0}"' -f $report) -ErrorAction Continue
 }

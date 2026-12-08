@@ -2,9 +2,13 @@
 
 A standalone Windows utility for hardware inventory, driver review, app installs, privacy settings and repair.
 
-[Download the Windows batch](https://raw.githubusercontent.com/BowieMoonenTTV/Gaming-Pc-Setup/main/gaming-pc-setup-universal.bat) · [Releases](https://github.com/BowieMoonenTTV/Gaming-Pc-Setup/releases) · [SHA-256 checksum](SHA256SUMS.txt)
+[Download the v0.1.0 Windows batch](https://github.com/BowieMoonenTTV/Gaming-Pc-Setup/releases/download/v0.1.0/gaming-pc-setup-universal.bat) · [Releases](https://github.com/BowieMoonenTTV/Gaming-Pc-Setup/releases) · [SHA-256 checksum](SHA256SUMS.txt)
 
 ![Gaming PC Setup on the hardware scan screen with sample specifications and temperatures](docs/screenshot.png)
+
+Download the batch from the release. Do not use the raw file on `main` as the copy you run.
+
+Release attachments are named `gaming-pc-setup-universal.bat`, `SHA256SUMS.txt` and `screenshot.png`. [SHA256SUMS.txt](SHA256SUMS.txt) in this repository uses those names. Put the built batch and `screenshot.png` next to it and run `sha256sum --check SHA256SUMS.txt`. On Windows, `Get-FileHash .\gaming-pc-setup-universal.bat -Algorithm SHA256` should match the `gaming-pc-setup-universal.bat` line. The already published v0.1.0 checksum still lists `docs/screenshot.png`; the copy in this repository is the one a later publish attaches.
 
 ## Quick start
 
@@ -18,21 +22,54 @@ App installation uses [WinGet in Windows App Installer](https://learn.microsoft.
 
 | Mode | What it does |
 | --- | --- |
-| **Hardware scan only** | Lists Windows-reported CPU, GPU, motherboard, RAM, peripherals, controllers and installed drivers. |
-| **Choose apps** | Installs the apps you check. Choices include Steam, Epic Games Launcher, Discord, Minecraft Launcher, Prism Launcher, Vortex, OBS Studio, Firefox, Spotify, LibreOffice, Notepad++, VLC, 7-Zip and HWiNFO. The official Minecraft Launcher uses the Microsoft Store. |
-| **Driver review** | Looks for matching drivers offered by Windows Update and lets you review the results before installing. |
+| **Hardware scan only** | Lists Windows-reported CPU, GPU, motherboard, RAM, peripherals, controllers and installed drivers. It does not change the PC. |
+| **Choose apps** | Installs the apps you check. Nothing starts checked. Choices include Steam, Epic Games Launcher, Discord, Minecraft Launcher, Prism Launcher, Vortex, OBS Studio, Firefox, Spotify, LibreOffice, Notepad++, VLC, 7-Zip, HWiNFO, Speccy, Bitwarden, Tailscale and NVDA. The official Minecraft Launcher uses the Microsoft Store. NVDA is never installed unless you check it. |
+| **Driver review** | Looks for matching drivers offered by Windows Update and lets you review the results before installing. Installing the drivers you select tries to create a restore point first. |
 | **Repair Windows** | Runs DISM with local repair sources, then runs System File Checker. |
 | **Privacy and debloat** | Applies Windows privacy settings and selected Windows tweaks, then removes eligible optional Windows apps. **Undo settings** restores registry values from the most recent backup. Reinstall removed apps through the Microsoft Store. |
 | **VLC, 7-Zip and HWiNFO** | Installs or updates those utilities. **Hardware scan + VLC** scans first and installs VLC. |
-| **Full PC setup** | Runs a hardware inventory and Defender quick scan, checks Windows Update, applies privacy settings, removes eligible optional Windows apps and installs the existing gaming and utility bundle. |
+| **Full PC setup** | Runs a hardware inventory and Defender quick scan, checks Windows Update, applies privacy settings, removes eligible optional Windows apps and installs the gaming and utility bundle, including Speccy. Bitwarden, Tailscale and NVDA are not part of this bundle. |
+
+Before Full PC setup, Privacy and debloat, app installs, HWiNFO install, repair and driver installs, Setup tries to create a System Restore point. If System Protection is off, or Windows has already created a restore point in about the last 24 hours, Setup writes that in the report and continues. It does not turn System Protection on, and it does not change how often Windows allows a new point.
 
 Setup saves its reports locally. Read-only runs use your temporary folder. Administrator actions use a protected folder under `%SystemRoot%\Temp` with read access for the account that started Setup. Windows Update, Defender updates and app installers use their normal online services when chosen. Windows diagnostic data limits vary by edition.
 
 The setup report displays the memory speed reported by Windows. Check the DIMM label, motherboard specifications or BIOS to confirm supported XMP or EXPO profiles.
 
+## Console mode
+
+`gaming-pc-setup-universal.bat /console` runs in the terminal without the window. With no mode, it runs **Hardware scan only**. That scan is read-only. It does not open Windows Update or Notepad.
+
+```text
+gaming-pc-setup-universal.bat /console
+gaming-pc-setup-universal.bat /console hardware
+gaming-pc-setup-universal.bat /console full
+gaming-pc-setup-universal.bat /console help
+```
+
+`/console full` is the earlier console behavior: Full PC setup, then Windows Update settings and the report in Notepad. Other console modes print the report path and wait. Modes that change the PC still need administrator approval.
+
+Mode names: `hardware`, `full`, `apps`, `utilities`, `hardware-vlc`, `drivers`, `install-drivers`, `repair`, `privacy`, `preview`, `overview`, `hwinfo`, `undo`.
+
+Choose apps from the window when you can. A console app install reads `GAMING_PC_SELECTED_APPS` (package ids separated by semicolons). A console driver install reads `GAMING_PC_SELECTED_DRIVERS` after a driver review.
+
+## Accessibility
+
+The window uses Segoe UI at 12 point, with a larger layout so labels and buttons have room. **High contrast** follows Windows high contrast mode. The same button switches to black, white and yellow while Windows high contrast is off.
+
+Buttons and the run-mode list have Alt-key shortcuts. Alt+M moves to the run mode, Alt+R runs it, and Alt+P previews changes. Every button, checkbox list and app list has an accessible name and a description. Tab order follows the screen: sensors, run mode, tweaks, preview, high contrast, progress, Run, the report and driver actions, then the log.
+
+Status text and progress milestones are exposed to screen readers such as NVDA and Narrator. NVDA is only an optional app in Choose apps. Setup never installs it on its own, in Full PC setup, or in any other mode.
+
 ## Live temperatures
 
 **Install / connect HWiNFO** opens an installed copy or installs it through WinGet. Open HWiNFO Sensors Settings and enable **Shared Memory Support** if needed. Setup reads the local sensor feed automatically when HWiNFO makes it available. **Use CSV log** connects an active sensor CSV file. Shared memory in the free edition of HWiNFO is time-limited. [HWiNFO licensing](https://www.hwinfo.com/licenses/)
+
+## Recommended extras
+
+Setup does not install these.
+
+- [Grok Bot](https://grok.com/bot/download) has no WinGet package. The **Grok Bot** button opens this download page in your browser.
 
 ## Build and test
 
@@ -43,10 +80,14 @@ python tools/build.py
 python tools/build.py --check
 ```
 
-The builder embeds the source and preserves the standalone batch's Windows line endings. Verify a downloaded copy with `Get-FileHash .\gaming-pc-setup-universal.bat -Algorithm SHA256` and compare it with [SHA256SUMS.txt](SHA256SUMS.txt).
+The builder embeds the source and preserves the standalone batch's Windows line endings. A batch built from this repository should match [SHA256SUMS.txt](SHA256SUMS.txt). That file uses the release attachment names `gaming-pc-setup-universal.bat` and `screenshot.png`.
 
 Run `powershell.exe -NoProfile -File tests/Smoke.ps1` from an administrator Windows PowerShell session in a disposable Windows VM. The smoke test checks the packaged app, read-only actions, and privacy apply and undo using temporary registry keys.
+
+Publishing the preview is a manual GitHub Actions run of **Windows smoke test** with **Publish the v0.1.0 preview** turned on. A commit message cannot publish a release.
 
 ## Tested systems
 
 The previous public batch completed a user-reported full setup on Windows 11 Pro build 26300 with a Ryzen 7 7800X3D and Radeon RX 9070 XT. See the preview release notes for the Windows VM smoke result. The screenshot uses sample readings.
+
+Released under the MIT license. Copyright (c) 2026 BowieMoonen.

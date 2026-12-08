@@ -10,29 +10,34 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 public sealed class SetupWindow : Form
 {
-    private static readonly Color Background = Color.FromArgb(23, 22, 42);
-    private static readonly Color Card = Color.FromArgb(38, 37, 64);
-    private static readonly Color Indigo = Color.FromArgb(49, 44, 94);
-    private static readonly Color Ink = Color.FromArgb(245, 246, 251);
-    private static readonly Color Muted = Color.FromArgb(203, 203, 224);
-    private static readonly Color Teal = Color.FromArgb(82, 222, 200);
-    private static readonly Color Yellow = Color.FromArgb(248, 215, 77);
+    private const string GrokBotDownload = "https://grok.com/bot/download";
+
+    private Color background = Color.FromArgb(23, 22, 42);
+    private Color card = Color.FromArgb(38, 37, 64);
+    private Color indigo = Color.FromArgb(49, 44, 94);
+    private Color ink = Color.FromArgb(245, 246, 251);
+    private Color muted = Color.FromArgb(203, 203, 224);
+    private Color teal = Color.FromArgb(82, 222, 200);
+    private Color accent = Color.FromArgb(248, 215, 77);
+    private Color accentInk = Color.FromArgb(23, 22, 42);
+    private Color border = Color.FromArgb(105, 101, 155);
 
     private static readonly string[] RunModes = { "hardware", "full", "apps", "utilities", "hardware-vlc", "drivers", "repair", "privacy" };
     private static readonly string[] ModeNames = { "Hardware scan only", "Full PC setup", "Choose apps", "VLC, 7-Zip and HWiNFO",
         "Hardware scan + VLC", "Driver review", "Repair Windows", "Privacy and debloat" };
     private static readonly string[] ModeDetails = {
-        "Read device specs, controllers and installed drivers.",
-        "Check updates, scan with Defender, apply selected preferences and install apps.",
-        "Pick gaming, streaming and productivity apps to install.",
-        "Install or update three utilities through WinGet.",
-        "Scan hardware and install or update VLC.",
-        "Search Windows Update for matching drivers, then review the list.",
-        "Run DISM using local sources, then check protected files with SFC.",
-        "Apply privacy defaults and the Windows tweaks you selected."
+        "Read device specs, controllers and installed drivers. This does not change the PC.",
+        "Creates a restore point when it can, then checks updates, scans with Defender, applies preferences and installs the gaming bundle, including Speccy.",
+        "Installs the apps you check. Everything starts unchecked, including Speccy, Bitwarden, Tailscale and NVDA.",
+        "Creates a restore point when it can, then installs or updates VLC, 7-Zip and HWiNFO.",
+        "Creates a restore point when it can, scans hardware, and installs or updates VLC.",
+        "Searches Windows Update for matching drivers, then lets you review the list. This does not install drivers.",
+        "Creates a restore point when it can, then runs DISM with local sources and checks protected files.",
+        "Creates a restore point when it can, then applies privacy defaults, your selected tweaks and optional app removal."
     };
     private static readonly string[] TweakIds = { "extensions","hidden","dark","endtask","verbose","classic","copilot","gamemode","fullscreen","mouse" };
     private static readonly string[,] AppChoices = {
@@ -49,7 +54,11 @@ public sealed class SetupWindow : Form
         { "Notepad++", "Plain text and configuration files", "Notepad++.Notepad++" },
         { "VLC", "Media player", "VideoLAN.VLC" },
         { "7-Zip", "Compressed files", "7zip.7zip" },
-        { "HWiNFO", "Hardware monitoring", "REALiX.HWiNFO" }
+        { "HWiNFO", "Hardware monitoring", "REALiX.HWiNFO" },
+        { "Speccy", "Hardware specifications", "Piriform.Speccy" },
+        { "Bitwarden", "Password manager", "Bitwarden.Bitwarden" },
+        { "Tailscale", "Private network", "Tailscale.Tailscale" },
+        { "NVDA", "Screen reader. Installs only if you check it", "NVAccess.NVDA" }
     };
     private static readonly string[] TweakNames = { "Show file extensions","Show hidden files and folders","Use Windows dark mode",
         "Add End Task to the taskbar","Show detailed startup and shutdown messages","Try the classic right-click menu",
@@ -62,15 +71,15 @@ public sealed class SetupWindow : Form
     private readonly string batchPath;
     private readonly string powershellPath;
     private readonly string bundleDigest;
-    private readonly ProgressTrack track = new ProgressTrack(Teal, Indigo);
+    private readonly ProgressTrack track;
     private readonly ConcurrentQueue<string> output = new ConcurrentQueue<string>();
     private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
-    private readonly Label status = new Label();
-    private readonly Label percent = new Label();
-    private readonly Label eta = new Label();
-    private readonly Label pcSpecs = new Label();
-    private readonly Label temperatures = new Label();
-    private readonly Label modeDetail = new Label();
+    private readonly LiveLabel status = new LiveLabel();
+    private readonly LiveLabel percent = new LiveLabel();
+    private readonly LiveLabel eta = new LiveLabel();
+    private readonly LiveLabel pcSpecs = new LiveLabel();
+    private readonly LiveLabel temperatures = new LiveLabel();
+    private readonly LiveLabel modeDetail = new LiveLabel();
     private readonly RichTextBox log = new RichTextBox();
     private readonly ComboBox mode = new ComboBox();
     private readonly Button start = new Button();
@@ -81,6 +90,8 @@ public sealed class SetupWindow : Form
     private readonly Button options = new Button();
     private readonly Button sensors = new Button();
     private readonly Button csv = new Button();
+    private readonly Button contrast = new Button();
+    private readonly Button grok = new Button();
     private readonly HashSet<string> tweaks = new HashSet<string>();
     private Process worker;
     private WorkerLog elevatedLog;
@@ -95,6 +106,9 @@ public sealed class SetupWindow : Form
     private string sensorHelp = "HWiNFO waiting for live data";
     private string runningMode;
     private bool ranCurrentMode;
+    private bool contrastOn;
+    private bool liveDashboard = true;
+    private int announcedBucket = -1;
     private int completed;
     private int closedStreams;
     private DateTime lastSensorRead;
@@ -113,186 +127,411 @@ public sealed class SetupWindow : Form
         this.batchPath = batchPath;
         this.powershellPath = powershellPath;
         this.bundleDigest = bundleDigest;
+        track = new ProgressTrack(teal, indigo);
+        SuspendLayout();
+        AutoScaleMode = AutoScaleMode.None;
+        Font = new Font("Segoe UI", 12F);
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        AutoScaleMode = AutoScaleMode.Dpi;
         Text = "Gaming PC Setup";
+        AccessibleName = "Gaming PC Setup";
+        AccessibleDescription = "Hardware inventory, driver review, app installs and Windows repair.";
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(890, 624);
-        MinimumSize = new Size(760, 580);
-        AutoScaleMode = AutoScaleMode.Font;
-        Font = new Font("Segoe UI", 9F);
-        ForeColor = Ink;
-        BackColor = Background;
+        ClientSize = new Size(960, 640);
+        ForeColor = ink;
+        BackColor = background;
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6 };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Tag = "plain" };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 72F));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 114F));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 64F));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 89F));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 156F));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 132F));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 92F));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 112F));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 56F));
         Controls.Add(layout);
 
         var header = new TableLayoutPanel {
             Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty,
-            Padding = new Padding(19, 9, 19, 7), BackColor = Indigo
+            Padding = new Padding(16, 8, 16, 4), BackColor = indigo, Tag = "header"
         };
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-        header.RowStyles.Add(new RowStyle(SizeType.Percent, 64F));
-        header.RowStyles.Add(new RowStyle(SizeType.Percent, 36F));
+        header.RowStyles.Add(new RowStyle(SizeType.Percent, 58F));
+        header.RowStyles.Add(new RowStyle(SizeType.Percent, 42F));
         header.Controls.Add(new Label {
             Text = "Gaming PC Setup", Dock = DockStyle.Fill, Margin = Padding.Empty,
-            ForeColor = Ink, Font = new Font(Font.FontFamily, 20F, FontStyle.Bold)
+            ForeColor = ink, Font = new Font(Font.FontFamily, 20F, FontStyle.Bold),
+            AccessibleName = "Gaming PC Setup"
         }, 0, 0);
         header.Controls.Add(new Label {
             Text = "Hardware inventory, driver review and Windows repair",
-            Dock = DockStyle.Fill, Margin = Padding.Empty, ForeColor = Muted
+            Dock = DockStyle.Fill, Margin = Padding.Empty, ForeColor = muted, Tag = "muted"
         }, 0, 1);
         layout.Controls.Add(header, 0, 0);
 
         var dashboard = new TableLayoutPanel {
             Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2,
-            Margin = new Padding(16, 10, 16, 3), Padding = new Padding(10, 5, 9, 3), BackColor = Card
+            Margin = new Padding(12, 8, 12, 4), Padding = new Padding(10, 6, 8, 4),
+            BackColor = card, Tag = "card"
         };
         dashboard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-        dashboard.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 263F));
+        dashboard.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 300F));
         dashboard.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-        dashboard.RowStyles.Add(new RowStyle(SizeType.Absolute, 34F));
-        pcSpecs.Text = "Reading Windows hardware information...";
+        dashboard.RowStyles.Add(new RowStyle(SizeType.Absolute, 52F));
         pcSpecs.Dock = DockStyle.Fill;
         pcSpecs.AutoEllipsis = true;
+        pcSpecs.AccessibleDescription = "CPU, graphics, motherboard and memory reported by Windows.";
+        pcSpecs.SetText("Reading Windows hardware information...", "Reading Windows hardware information...", false);
         dashboard.Controls.Add(pcSpecs, 0, 0);
-        dashboard.SetRowSpan(pcSpecs, 2);
-        temperatures.Text = sensorHelp;
-        temperatures.ForeColor = Teal;
+        temperatures.Tag = "accent";
         temperatures.Dock = DockStyle.Fill;
+        temperatures.AccessibleDescription = "CPU and GPU temperatures when a sensor feed is connected.";
+        temperatures.SetText(sensorHelp, sensorHelp, false);
         dashboard.Controls.Add(temperatures, 1, 0);
-        var sensorButtons = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty };
-        sensorButtons.Controls.Add(AddButton(sensors, "Install / connect HWiNFO", 163, ConnectMonitor));
-        sensorButtons.Controls.Add(AddButton(csv, "Use CSV log", 89, ConnectSensors));
-        dashboard.Controls.Add(sensorButtons, 1, 1);
+        var sensorButtons = new FlowLayoutPanel {
+            Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty, Tag = "card"
+        };
+        sensorButtons.Controls.Add(AddButton(sensors, "Install / connect &HWiNFO", "Install or connect HWiNFO",
+            "Installs HWiNFO if needed and reads its shared memory sensor feed.", ConnectMonitor));
+        sensorButtons.Controls.Add(AddButton(csv, "Use CS&V log", "Use CSV log",
+            "Reads temperatures from an HWiNFO CSV log on a local drive.", ConnectSensors));
+        sensors.TabIndex = 0;
+        csv.TabIndex = 1;
+        dashboard.Controls.Add(sensorButtons, 0, 1);
+        dashboard.SetColumnSpan(sensorButtons, 2);
         layout.Controls.Add(dashboard, 0, 1);
 
         var modePanel = new TableLayoutPanel {
             Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2,
-            Padding = new Padding(16, 0, 16, 0), Margin = Padding.Empty
+            Padding = new Padding(12, 0, 12, 0), Margin = Padding.Empty, Tag = "plain"
         };
         modePanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-        modePanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 38F));
+        modePanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 96F));
         modePanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
         var actionRow = new FlowLayoutPanel {
-            Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty,
-            Padding = new Padding(0, 3, 0, 0)
+            Dock = DockStyle.Fill, WrapContents = true, Margin = Padding.Empty,
+            Padding = new Padding(0, 4, 0, 0)
         };
-        actionRow.Controls.Add(new Label {
-            Text = "Run mode", Size = new Size(73, 26), Margin = Padding.Empty,
-            TextAlign = ContentAlignment.MiddleLeft
-        });
-        mode.Width = 203;
+        var modeLabel = new Label {
+            Text = "Run &mode", AutoSize = false, Size = new Size(112, 36),
+            Margin = new Padding(0, 8, 6, 0), TextAlign = ContentAlignment.MiddleLeft,
+            UseMnemonic = true, TabIndex = 2
+        };
+        actionRow.Controls.Add(modeLabel);
+        mode.Width = 236;
+        mode.Margin = new Padding(0, 6, 8, 0);
         mode.DropDownStyle = ComboBoxStyle.DropDownList;
-        mode.BackColor = Card;
-        mode.ForeColor = Ink;
+        mode.BackColor = card;
+        mode.ForeColor = ink;
         mode.AccessibleName = "Run mode";
+        mode.TabIndex = 3;
         mode.Items.AddRange(ModeNames);
+        actionRow.Controls.Add(mode);
+        actionRow.Controls.Add(AddButton(options, "Windows &tweaks", "Windows tweaks",
+            "Choose optional Windows tweaks for Full PC setup or Privacy and debloat.", delegate { ChooseTweaks(); }));
+        options.TabIndex = 4;
+        actionRow.Controls.Add(AddButton(preview, "&Preview changes", "Preview changes",
+            "Shows privacy and Windows preference changes without applying them.", delegate { StartSetup("preview", ""); }));
+        preview.TabIndex = 5;
+        actionRow.Controls.Add(AddButton(contrast, "Hi&gh contrast", "High contrast",
+            "Switches this window to high contrast black, white and yellow.", ToggleContrast));
+        contrast.TabIndex = 6;
+        modePanel.Controls.Add(actionRow, 0, 0);
+        modeDetail.Dock = DockStyle.Fill;
+        modeDetail.Tag = "muted";
+        modeDetail.AutoEllipsis = true;
+        modeDetail.AccessibleDescription = "What the selected run mode does.";
+        modePanel.Controls.Add(modeDetail, 0, 1);
+        layout.Controls.Add(modePanel, 0, 2);
+
+        var progressCard = new TableLayoutPanel {
+            Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3,
+            Margin = new Padding(12, 4, 12, 4), Padding = new Padding(10, 4, 10, 4),
+            BackColor = card, Tag = "card"
+        };
+        progressCard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42F));
+        progressCard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58F));
+        progressCard.RowStyles.Add(new RowStyle(SizeType.Absolute, 32F));
+        progressCard.RowStyles.Add(new RowStyle(SizeType.Absolute, 22F));
+        progressCard.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+        percent.Dock = DockStyle.Fill;
+        percent.Font = new Font(Font.FontFamily, 16F, FontStyle.Bold);
+        percent.Tag = "accent";
+        percent.AccessibleDescription = "Setup progress percent";
+        eta.Dock = DockStyle.Fill;
+        eta.Tag = "muted";
+        eta.TextAlign = ContentAlignment.MiddleRight;
+        eta.AccessibleDescription = "Estimated time remaining";
+        status.Dock = DockStyle.Fill;
+        status.TextAlign = ContentAlignment.MiddleLeft;
+        status.AutoEllipsis = true;
+        status.AccessibleRole = AccessibleRole.StatusBar;
+        status.AccessibleDescription = "Current setup status. Screen readers are notified when this changes.";
+        track.Dock = DockStyle.Fill;
+        track.Margin = Padding.Empty;
+        track.TabIndex = 7;
+        progressCard.Controls.Add(percent, 0, 0);
+        progressCard.Controls.Add(eta, 1, 0);
+        progressCard.Controls.Add(track, 0, 1);
+        progressCard.SetColumnSpan(track, 2);
+        progressCard.Controls.Add(status, 0, 2);
+        progressCard.SetColumnSpan(status, 2);
+        layout.Controls.Add(progressCard, 0, 3);
+
+        var buttons = new FlowLayoutPanel {
+            Dock = DockStyle.Fill, WrapContents = true, AutoScroll = true,
+            Padding = new Padding(12, 4, 8, 4), Margin = Padding.Empty
+        };
+        AddButton(start, "&Run", "Run", "Runs the selected mode.", RunSelectedMode);
+        start.TabIndex = 8;
+        AddButton(report, "&Open report", "Open report", "Opens the setup report in Notepad.", OpenReport).Enabled = false;
+        report.TabIndex = 9;
+        AddButton(review, "Review &drivers", "Review drivers",
+            "Opens matching Windows Update drivers so you can choose which to install.", ReviewDrivers).Enabled = false;
+        review.TabIndex = 10;
+        AddButton(undo, "&Undo settings", "Undo settings",
+            "Restores registry values from the most recent backup.", UndoSettings).Enabled = false;
+        undo.TabIndex = 11;
+        var updates = AddButton(new Button(), "&Windows Update", "Windows Update",
+            "Opens Windows Update settings.", delegate { OpenCommand("ms-settings:windowsupdate", ""); });
+        updates.TabIndex = 12;
+        var controllers = AddButton(new Button(), "Game &Controllers", "Game Controllers",
+            "Opens the Game Controllers control panel.", delegate {
+                OpenCommand(Path.Combine(Environment.SystemDirectory, "control.exe"), "joy.cpl");
+            });
+        controllers.TabIndex = 13;
+        AddButton(grok, "Gro&k Bot", "Grok Bot",
+            "Opens " + GrokBotDownload + " in the browser. Setup does not install Grok Bot.", OpenGrokBot);
+        grok.TabIndex = 14;
+        buttons.Controls.AddRange(new Control[] { start, report, review, undo, updates, controllers, grok });
+        layout.Controls.Add(buttons, 0, 4);
+
+        log.Dock = DockStyle.Fill;
+        log.Margin = new Padding(12, 0, 12, 8);
+        log.ReadOnly = true;
+        log.DetectUrls = false;
+        log.BorderStyle = BorderStyle.None;
+        log.BackColor = card;
+        log.ForeColor = ink;
+        log.Font = new Font("Consolas", 12F);
+        log.ScrollBars = RichTextBoxScrollBars.Vertical;
+        log.AccessibleName = "Setup log";
+        log.AccessibleDescription = "Setup output. Move here to read lines written during a run.";
+        log.TabIndex = 15;
+        log.TabStop = true;
+        layout.Controls.Add(log, 0, 5);
+
         mode.SelectedIndexChanged += delegate {
             if (mode.SelectedIndex < 0) { return; }
-            modeDetail.Text = ModeDetails[mode.SelectedIndex];
+            var detail = ModeDetails[mode.SelectedIndex];
+            modeDetail.SetText(detail, detail, true);
+            mode.AccessibleDescription = detail;
+            start.AccessibleDescription = "Runs " + ModeNames[mode.SelectedIndex] + ". " + detail;
             ranCurrentMode = false;
             UpdateRunLabel();
         };
         mode.SelectedIndex = 0;
-        actionRow.Controls.Add(mode);
-        actionRow.Controls.Add(AddButton(options, "Windows tweaks", 125, delegate { ChooseTweaks(); }));
-        actionRow.Controls.Add(AddButton(preview, "Preview changes", 125, delegate { StartSetup("preview", ""); }));
-        modePanel.Controls.Add(actionRow, 0, 0);
-        modeDetail.Dock = DockStyle.Fill;
-        modeDetail.ForeColor = Muted;
-        modeDetail.AutoEllipsis = true;
-        modePanel.Controls.Add(modeDetail, 0, 1);
-        layout.Controls.Add(modePanel, 0, 2);
-
-        var card = new TableLayoutPanel {
-            Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3,
-            Margin = new Padding(16, 3, 16, 7), Padding = new Padding(9, 3, 9, 4), BackColor = Card
-        };
-        card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42F));
-        card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58F));
-        card.RowStyles.Add(new RowStyle(SizeType.Absolute, 24F));
-        card.RowStyles.Add(new RowStyle(SizeType.Absolute, 18F));
-        card.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-        percent.Dock = DockStyle.Fill;
-        percent.Font = new Font(Font.FontFamily, 14F, FontStyle.Bold);
-        percent.ForeColor = Teal;
-        eta.Dock = DockStyle.Fill;
-        eta.ForeColor = Muted;
-        eta.TextAlign = ContentAlignment.MiddleRight;
-        status.Dock = DockStyle.Fill;
-        status.TextAlign = ContentAlignment.MiddleLeft;
-        status.AutoEllipsis = true;
-        card.Controls.Add(percent, 0, 0);
-        card.Controls.Add(eta, 1, 0);
-        track.Dock = DockStyle.Fill;
-        track.Margin = Padding.Empty;
-        card.Controls.Add(track, 0, 1);
-        card.SetColumnSpan(track, 2);
-        card.Controls.Add(status, 0, 2);
-        card.SetColumnSpan(status, 2);
-        layout.Controls.Add(card, 0, 3);
-
-        log.Dock = DockStyle.Fill;
-        log.Margin = new Padding(16, 0, 16, 0);
-        log.ReadOnly = true;
-        log.DetectUrls = false;
-        log.BorderStyle = BorderStyle.None;
-        log.BackColor = Card;
-        log.ForeColor = Ink;
-        log.Font = new Font("Consolas", 10F);
-        log.ScrollBars = RichTextBoxScrollBars.Vertical;
-        log.AccessibleName = "Setup log";
-        layout.Controls.Add(log, 0, 4);
-
-        var buttons = new FlowLayoutPanel {
-            Dock = DockStyle.Fill, WrapContents = false,
-            Padding = new Padding(16, 7, 10, 6), Margin = Padding.Empty
-        };
-        AddButton(start, "Run", 105, RunSelectedMode);
-        start.BackColor = Yellow;
-        start.ForeColor = Background;
-        AddButton(report, "Open report", 102, OpenReport).Enabled = false;
-        AddButton(review, "Review drivers", 112, ReviewDrivers).Enabled = false;
-        AddButton(undo, "Undo settings", 104, UndoSettings).Enabled = false;
-        var updates = AddButton(new Button(), "Windows Update", 122, delegate { OpenCommand("ms-settings:windowsupdate", ""); });
-        var controllers = AddButton(new Button(), "Game Controllers", 132, delegate {
-            OpenCommand(Path.Combine(Environment.SystemDirectory, "control.exe"), "joy.cpl");
-        });
-        buttons.Controls.AddRange(new Control[] { start, report, review, undo, updates, controllers });
-        layout.Controls.Add(buttons, 0, 5);
 
         timer.Interval = 150;
         timer.Tick += delegate {
             if (worker != null) { UpdateSetup(); }
             UpdateDashboard();
         };
-        Shown += delegate { BeginOverview(); timer.Start(); };
+        Shown += delegate {
+            if (liveDashboard) { BeginOverview(); }
+            timer.Start();
+        };
         FormClosing += delegate(object sender, FormClosingEventArgs e) {
             if (worker != null && e.CloseReason == CloseReason.UserClosing)
             {
                 e.Cancel = true;
-                status.Text = "Setup is still running. Keep this window open.";
+                status.SetText("Setup is still running. Keep this window open.",
+                    "Setup is still running. Keep this window open.", true);
             }
         };
+        FormClosed += delegate { SystemEvents.UserPreferenceChanged -= SystemPreferenceChanged; };
+        SystemEvents.UserPreferenceChanged += SystemPreferenceChanged;
         log.Text = "Choose a run mode and click Run.";
         ShowProgress(0, "Waiting to start", "");
+        MinimumSize = SizeFromClientSize(ClientSize);
+        ResumeLayout(true);
+        ApplyTheme();
     }
 
-    private Button AddButton(Button button, string label, int width, Action run)
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) { SystemEvents.UserPreferenceChanged -= SystemPreferenceChanged; }
+        base.Dispose(disposing);
+    }
+
+    private void SystemPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category != UserPreferenceCategory.Accessibility && e.Category != UserPreferenceCategory.Color) { return; }
+        if (IsDisposed || !IsHandleCreated) { return; }
+        try { BeginInvoke(new Action(ApplyTheme)); }
+        catch (InvalidOperationException) { }
+    }
+
+    private bool ContrastActive()
+    {
+        return contrastOn || SystemInformation.HighContrast;
+    }
+
+    private void ApplyTheme()
+    {
+        var system = SystemInformation.HighContrast;
+        var on = ContrastActive();
+        if (system)
+        {
+            background = SystemColors.Window;
+            card = SystemColors.Window;
+            indigo = SystemColors.Control;
+            ink = SystemColors.WindowText;
+            muted = SystemColors.WindowText;
+            teal = SystemColors.Highlight;
+            accent = SystemColors.Highlight;
+            accentInk = SystemColors.HighlightText;
+            border = SystemColors.WindowFrame;
+        }
+        else if (on)
+        {
+            background = Color.Black;
+            card = Color.Black;
+            indigo = Color.Black;
+            ink = Color.White;
+            muted = Color.White;
+            teal = Color.Yellow;
+            accent = Color.Yellow;
+            accentInk = Color.Black;
+            border = Color.White;
+        }
+        else
+        {
+            background = Color.FromArgb(23, 22, 42);
+            card = Color.FromArgb(38, 37, 64);
+            indigo = Color.FromArgb(49, 44, 94);
+            ink = Color.FromArgb(245, 246, 251);
+            muted = Color.FromArgb(203, 203, 224);
+            teal = Color.FromArgb(82, 222, 200);
+            accent = Color.FromArgb(248, 215, 77);
+            accentInk = Color.FromArgb(23, 22, 42);
+            border = Color.FromArgb(105, 101, 155);
+        }
+        BackColor = background;
+        ForeColor = ink;
+        ApplyToChildren(this);
+        track.BackColor = card;
+        track.SetColors(teal, on ? border : indigo);
+        UpdateContrastLabel();
+        Invalidate(true);
+    }
+
+    private void ApplyToChildren(Control parent)
+    {
+        foreach (Control child in parent.Controls)
+        {
+            var tag = child.Tag as string;
+            if (child is Button) { PaintButton((Button)child); }
+            else if (child is ComboBox || child is RichTextBox)
+            {
+                child.BackColor = card;
+                child.ForeColor = ink;
+            }
+            else if (child is Label)
+            {
+                child.BackColor = Color.Transparent;
+                if (tag == "accent") { child.ForeColor = teal; }
+                else if (tag == "muted") { child.ForeColor = muted; }
+                else { child.ForeColor = ink; }
+            }
+            else if (child is TableLayoutPanel || child is FlowLayoutPanel)
+            {
+                if (tag == "header") { child.BackColor = ContrastActive() ? background : indigo; }
+                else if (tag == "card") { child.BackColor = card; }
+                else { child.BackColor = background; }
+            }
+            ApplyToChildren(child);
+        }
+    }
+
+    private void PaintButton(Button button)
+    {
+        var emphasize = ReferenceEquals(button, start);
+        var contrastTheme = ContrastActive();
+        button.FlatStyle = FlatStyle.Flat;
+        button.UseVisualStyleBackColor = false;
+        if (emphasize)
+        {
+            button.BackColor = accent;
+            button.ForeColor = accentInk;
+        }
+        else if (contrastTheme && SystemInformation.HighContrast)
+        {
+            button.BackColor = SystemColors.Control;
+            button.ForeColor = SystemColors.ControlText;
+        }
+        else if (contrastTheme)
+        {
+            button.BackColor = Color.Black;
+            button.ForeColor = Color.White;
+        }
+        else
+        {
+            button.BackColor = indigo;
+            button.ForeColor = ink;
+        }
+        button.FlatAppearance.BorderColor = border;
+        button.FlatAppearance.BorderSize = contrastTheme ? 2 : 1;
+    }
+
+    private void UpdateContrastLabel()
+    {
+        if (contrastOn && !SystemInformation.HighContrast)
+        {
+            contrast.Text = "&Standard colors";
+            contrast.AccessibleName = "Standard colors";
+            contrast.AccessibleDescription = "Switches this window back to the standard colors.";
+        }
+        else
+        {
+            contrast.Text = "Hi&gh contrast";
+            contrast.AccessibleName = "High contrast";
+            contrast.AccessibleDescription = SystemInformation.HighContrast
+                ? "Windows high contrast is on. This window uses those system colors."
+                : "Switches this window to high contrast black, white and yellow.";
+        }
+    }
+
+    private void ToggleContrast()
+    {
+        if (SystemInformation.HighContrast)
+        {
+            contrastOn = false;
+            ApplyTheme();
+            status.SetText("Windows high contrast is on. This window is using those colors.",
+                "Windows high contrast is on. This window is using those colors.", true);
+            return;
+        }
+        contrastOn = !contrastOn;
+        ApplyTheme();
+        var message = contrastOn ? "High contrast colors on." : "Standard colors on.";
+        status.SetText(message, message, true);
+    }
+
+    private Button AddButton(Button button, string label, string accessibleName, string description, Action run)
     {
         button.Text = label;
-        button.Size = new Size(width, 31);
-        button.FlatStyle = FlatStyle.Flat;
-        button.BackColor = Indigo;
-        button.ForeColor = Ink;
-        button.FlatAppearance.BorderColor = Color.FromArgb(105, 101, 155);
+        button.AccessibleName = accessibleName;
+        button.AccessibleDescription = description;
+        button.AccessibleRole = AccessibleRole.PushButton;
+        button.AutoSize = true;
+        button.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        button.MinimumSize = new Size(0, 36);
+        button.Padding = new Padding(10, 4, 10, 4);
+        button.Margin = new Padding(0, 4, 8, 4);
+        button.UseMnemonic = true;
         button.Click += delegate { run(); };
+        PaintButton(button);
         return button;
     }
 
@@ -308,7 +547,11 @@ public sealed class SetupWindow : Form
             overview.BeginOutputReadLine();
             overview.BeginErrorReadLine();
         }
-        catch (Exception ex) { pcSpecs.Text = "Hardware summary unavailable. " + ex.Message; }
+        catch (Exception ex)
+        {
+            pcSpecs.SetText("Hardware summary unavailable. " + ex.Message,
+                "Hardware summary unavailable. " + ex.Message, true);
+        }
     }
 
     private void UpdateDashboard()
@@ -317,20 +560,30 @@ public sealed class SetupWindow : Form
         {
             overview.Dispose();
             overview = null;
-            try { pcSpecs.Text = File.Exists(overviewPath) ? File.ReadAllText(overviewPath).Trim() : "Hardware summary unavailable. Try Hardware scan only."; }
-            catch (IOException) { pcSpecs.Text = "Hardware summary unavailable."; }
+            try
+            {
+                var text = File.Exists(overviewPath)
+                    ? File.ReadAllText(overviewPath).Trim()
+                    : "Hardware summary unavailable. Try Hardware scan only.";
+                pcSpecs.SetText(text, text, true);
+            }
+            catch (IOException)
+            {
+                pcSpecs.SetText("Hardware summary unavailable.", "Hardware summary unavailable.", true);
+            }
         }
 
         if (DateTime.UtcNow - lastSensorRead < TimeSpan.FromSeconds(2)) { return; }
         lastSensorRead = DateTime.UtcNow;
-        if (sensorPath == null)
+        string reading;
+        if (sensorPath == null) { reading = HWiNFOFeed.Read() ?? sensorHelp; }
+        else
         {
-            temperatures.Text = HWiNFOFeed.Read() ?? sensorHelp;
-            return;
+            try { reading = SensorLog.Read(sensorPath); }
+            catch (IOException) { reading = "Sensor log is temporarily unavailable."; }
+            catch (UnauthorizedAccessException) { reading = "Could not read the sensor log."; }
         }
-        try { temperatures.Text = SensorLog.Read(sensorPath); }
-        catch (IOException) { temperatures.Text = "Sensor log is temporarily unavailable."; }
-        catch (UnauthorizedAccessException) { temperatures.Text = "Could not read the sensor log."; }
+        temperatures.SetText(reading, reading, false);
     }
 
     private void ConnectMonitor()
@@ -340,7 +593,11 @@ public sealed class SetupWindow : Form
             if (HWiNFOFeed.Read() != null || HWiNFOFeed.OpenInstalledMonitor()) { WaitForMonitor(); }
             else { StartSetup("hwinfo", ""); }
         }
-        catch (Exception ex) { log.AppendText("Could not open HWiNFO. " + ex.Message + Environment.NewLine); }
+        catch (Exception ex)
+        {
+            log.AppendText("Could not open HWiNFO. " + ex.Message + Environment.NewLine);
+            status.SetText("Could not open HWiNFO. " + ex.Message, "Could not open HWiNFO. " + ex.Message, true);
+        }
     }
 
     private void WaitForMonitor()
@@ -357,13 +614,19 @@ public sealed class SetupWindow : Form
         {
             if (picker.ShowDialog(this) != DialogResult.OK) { return; }
             if (picker.FileName.StartsWith(@"\\")) {
-                temperatures.Text = "Choose a sensor log on a local drive.";
+                temperatures.SetText("Choose a sensor log on a local drive.", "Choose a sensor log on a local drive.", true);
                 return;
             }
             sensorPath = picker.FileName;
             lastSensorRead = DateTime.MinValue;
             UpdateDashboard();
+            temperatures.Announce();
         }
+    }
+
+    private void OpenGrokBot()
+    {
+        OpenCommand(GrokBotDownload, "");
     }
 
     private void StartSetup(string selectedMode, string selectedDrivers, string selectedApps = "")
@@ -378,6 +641,8 @@ public sealed class SetupWindow : Form
             mode.Enabled = start.Enabled = report.Enabled = review.Enabled = undo.Enabled =
                 preview.Enabled = options.Enabled = sensors.Enabled = csv.Enabled = false;
             start.Text = "Running...";
+            start.AccessibleName = "Running";
+            announcedBucket = -1;
             closedStreams = 0;
             workerExitedAt = null;
             var selection = new Dictionary<string, string> {
@@ -434,7 +699,21 @@ public sealed class SetupWindow : Form
 
     private void UpdateRunLabel()
     {
-        start.Text = worker != null ? "Running..." : ranCurrentMode ? "Run again" : "Run";
+        if (worker != null)
+        {
+            start.Text = "Running...";
+            start.AccessibleName = "Running";
+        }
+        else if (ranCurrentMode)
+        {
+            start.Text = "Run &again";
+            start.AccessibleName = "Run again";
+        }
+        else
+        {
+            start.Text = "&Run";
+            start.AccessibleName = "Run";
+        }
     }
 
     private void UpdateSetup()
@@ -473,9 +752,17 @@ public sealed class SetupWindow : Form
                 try
                 {
                     if (HWiNFOFeed.OpenInstalledMonitor()) { WaitForMonitor(); }
-                    else { temperatures.Text = sensorHelp = "Open HWiNFO from Start and enable Shared Memory Support."; }
+                    else
+                    {
+                        sensorHelp = "Open HWiNFO from Start and enable Shared Memory Support.";
+                        temperatures.SetText(sensorHelp, sensorHelp, true);
+                    }
                 }
-                catch (Exception ex) { log.AppendText("Could not open HWiNFO. " + ex.Message + Environment.NewLine); }
+                catch (Exception ex)
+                {
+                    log.AppendText("Could not open HWiNFO. " + ex.Message + Environment.NewLine);
+                    status.SetText("Could not open HWiNFO. " + ex.Message, "Could not open HWiNFO. " + ex.Message, true);
+                }
             }
         }
         else if (completed == 100) { ShowProgress(100, "Finished with issues. See the report.", "00:00:00 left"); }
@@ -500,8 +787,9 @@ public sealed class SetupWindow : Form
             }
             else if (line.StartsWith(">>> ", StringComparison.Ordinal))
             {
-                status.Text = line.Substring(4);
-                eta.Text = "Estimating time";
+                var step = line.Substring(4);
+                status.SetText(step, step, true);
+                eta.SetText("Estimating time", "Estimated time remaining, estimating", false);
             }
             text.AppendLine(line);
         }
@@ -519,18 +807,28 @@ public sealed class SetupWindow : Form
     private void ShowProgress(int value, string message, string time)
     {
         completed = value;
-        percent.Text = value + "%";
-        eta.Text = time;
-        status.Text = message;
+        percent.SetText(value + "%", value + " percent", false);
+        var timeName = string.IsNullOrEmpty(time) ? "Estimated time remaining" : "Estimated time remaining " + time;
+        eta.SetText(time, timeName, false);
+        status.SetText(message, message, true);
         track.Percent = value;
+        track.AccessibleName = "Setup progress " + value + " percent. " + message;
+        if (value >= 10 && value / 10 != announcedBucket)
+        {
+            track.Announce();
+            announcedBucket = value / 10;
+        }
         track.Tick(false);
         lastProgressAt = DateTime.UtcNow;
     }
 
     private Form Dialog(string title, Size size)
     {
-        return new Form { Text = title, ClientSize = size, StartPosition = FormStartPosition.CenterParent,
-            ShowInTaskbar = false, BackColor = Background, ForeColor = Ink, Font = Font };
+        return new Form {
+            Text = title, ClientSize = size, StartPosition = FormStartPosition.CenterParent,
+            ShowInTaskbar = false, BackColor = background, ForeColor = ink, Font = Font,
+            AccessibleName = title
+        };
     }
 
     private void RunSelectedMode()
@@ -546,34 +844,43 @@ public sealed class SetupWindow : Form
 
     private void ChooseApps()
     {
-        using (var form = Dialog("Choose apps", new Size(580, 430)))
+        using (var form = Dialog("Choose apps", new Size(700, 520)))
         {
             var list = new ListView { Dock = DockStyle.Fill, View = View.Details, CheckBoxes = true,
-                FullRowSelect = true, BackColor = Card, ForeColor = Ink, AccessibleName = "Optional apps" };
-            list.Columns.Add("App", 223);
-            list.Columns.Add("Use", 326);
+                FullRowSelect = true, BackColor = card, ForeColor = ink, AccessibleName = "Optional apps",
+                AccessibleDescription = "Check an app to install or update it. Every app starts unchecked. NVDA is never installed unless you check it here.",
+                TabIndex = 0 };
+            list.Columns.Add("App", 220);
+            list.Columns.Add("Use", 440);
             for (var index = 0; index < AppChoices.GetLength(0); index++)
             {
                 var item = new ListViewItem(AppChoices[index, 0]) { Tag = AppChoices[index, 2] };
                 item.SubItems.Add(AppChoices[index, 1]);
+                item.ToolTipText = AppChoices[index, 1];
                 list.Items.Add(item);
             }
-            var help = new Label { Text = "Choose the apps you want to install or update.",
-                Dock = DockStyle.Top, Height = 41, Padding = new Padding(12, 5, 12, 0), ForeColor = Muted };
-            var footer = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 48, Padding = new Padding(10, 5, 10, 0) };
-            var install = AddButton(new Button(), "Install selected", 130, delegate { form.DialogResult = DialogResult.OK; });
+            list.ShowItemToolTips = true;
+            var help = new Label { Text = "Choose the apps you want to install or update. Nothing is checked yet.",
+                Dock = DockStyle.Top, Height = 56, Padding = new Padding(12, 8, 12, 0), ForeColor = muted };
+            var footer = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 72, Padding = new Padding(10, 8, 10, 4) };
+            var install = AddButton(new Button(), "&Install selected", "Install selected",
+                "Installs the checked apps. This asks for administrator approval.", delegate { form.DialogResult = DialogResult.OK; });
             install.Enabled = false;
+            install.TabIndex = 1;
             list.ItemCheck += delegate(object sender, ItemCheckEventArgs e) {
                 install.Enabled = list.CheckedItems.Count + (e.NewValue == CheckState.Checked ? 1 : 0)
                     - (e.CurrentValue == CheckState.Checked ? 1 : 0) > 0;
             };
-            var cancel = AddButton(new Button(), "Cancel", 90, delegate { form.DialogResult = DialogResult.Cancel; });
+            var cancel = AddButton(new Button(), "&Cancel", "Cancel", "Closes this list without installing.",
+                delegate { form.DialogResult = DialogResult.Cancel; });
+            cancel.TabIndex = 2;
             footer.Controls.Add(install);
             footer.Controls.Add(cancel);
             form.Controls.Add(list);
             form.Controls.Add(help);
             form.Controls.Add(footer);
             form.CancelButton = cancel;
+            form.AccessibleDescription = "Optional apps. Every app starts unchecked.";
             if (form.ShowDialog(this) != DialogResult.OK) { return; }
             var choices = new List<string>();
             foreach (ListViewItem item in list.CheckedItems) { choices.Add((string)item.Tag); }
@@ -583,20 +890,26 @@ public sealed class SetupWindow : Form
 
     private void ChooseTweaks()
     {
-        using (var form = Dialog("Windows tweaks", new Size(455, 355)))
+        using (var form = Dialog("Windows tweaks", new Size(560, 460)))
         {
-            var list = new CheckedListBox { Dock = DockStyle.Fill, CheckOnClick = true, BackColor = Card,
-                ForeColor = Ink, IntegralHeight = false, BorderStyle = BorderStyle.None };
+            var list = new CheckedListBox { Dock = DockStyle.Fill, CheckOnClick = true, BackColor = card,
+                ForeColor = ink, IntegralHeight = false, BorderStyle = BorderStyle.None, TabIndex = 0,
+                AccessibleName = "Windows tweaks",
+                AccessibleDescription = "Check a tweak to include it. Space toggles the focused item. Choices apply during Full PC setup or Privacy and debloat." };
             for (var index = 0; index < TweakIds.Length; index++) { list.Items.Add(TweakNames[index], tweaks.Contains(TweakIds[index])); }
             var help = new Label { Text = "These optional settings apply during Full PC setup or Privacy and debloat.",
-                Dock = DockStyle.Top, Height = 42, Padding = new Padding(12, 5, 12, 0), ForeColor = Muted };
-            var footer = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 48, Padding = new Padding(10, 5, 10, 0) };
-            var save = AddButton(new Button(), "Save selection", 123, delegate { form.DialogResult = DialogResult.OK; });
+                Dock = DockStyle.Top, Height = 56, Padding = new Padding(12, 8, 12, 0), ForeColor = muted };
+            var footer = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 72, Padding = new Padding(10, 8, 10, 4) };
+            var save = AddButton(new Button(), "&Save selection", "Save selection",
+                "Saves the checked tweaks for the next Full PC setup or Privacy and debloat run.",
+                delegate { form.DialogResult = DialogResult.OK; });
+            save.TabIndex = 1;
             footer.Controls.Add(save);
             form.Controls.Add(list);
             form.Controls.Add(help);
             form.Controls.Add(footer);
             form.AcceptButton = save;
+            form.AccessibleDescription = "Optional Windows tweaks.";
             if (form.ShowDialog(this) != DialogResult.OK) { return; }
             tweaks.Clear();
             foreach (int index in list.CheckedIndices) { tweaks.Add(TweakIds[index]); }
@@ -607,16 +920,18 @@ public sealed class SetupWindow : Form
     {
         try
         {
-            using (var form = Dialog("Review matching Windows drivers", new Size(825, 398)))
+            using (var form = Dialog("Review matching Windows drivers", new Size(860, 480)))
             {
                 var list = new ListView { Dock = DockStyle.Fill, View = View.Details, CheckBoxes = true,
-                    FullRowSelect = true, BackColor = Card, ForeColor = Ink, MultiSelect = false };
-                list.Columns.Add("Driver offered by Windows Update", 250);
-                list.Columns.Add("Provider", 103);
-                list.Columns.Add("Class", 88);
-                list.Columns.Add("Installed version", 105);
-                list.Columns.Add("Driver date", 79);
-                list.Columns.Add("Status", 174);
+                    FullRowSelect = true, BackColor = card, ForeColor = ink, MultiSelect = false, TabIndex = 0,
+                    AccessibleName = "Matching drivers",
+                    AccessibleDescription = "Check a driver marked Ready for selection. Space toggles the focused row." };
+                list.Columns.Add("Driver offered by Windows Update", 280);
+                list.Columns.Add("Provider", 120);
+                list.Columns.Add("Class", 100);
+                list.Columns.Add("Installed version", 120);
+                list.Columns.Add("Driver date", 100);
+                list.Columns.Add("Status", 180);
                 foreach (var line in File.ReadAllLines(driverPath))
                 {
                     var fields = line.Split('\t');
@@ -628,27 +943,40 @@ public sealed class SetupWindow : Form
                 var help = new Label {
                     Text = list.Items.Count == 0 ? "Windows Update did not offer matching drivers." :
                         "Select drivers to install. The list uses Windows Update's hardware matches.",
-                    Dock = DockStyle.Top, Height = 42, Padding = new Padding(12, 5, 12, 0), ForeColor = Muted
+                    Dock = DockStyle.Top, Height = 56, Padding = new Padding(12, 8, 12, 0), ForeColor = muted
                 };
-                var footer = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 48, Padding = new Padding(10, 5, 10, 0) };
-                var install = AddButton(new Button(), "Install selected", 130, delegate { form.DialogResult = DialogResult.OK; });
+                var footer = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 72, Padding = new Padding(10, 8, 10, 4) };
+                var install = AddButton(new Button(), "&Install selected", "Install selected",
+                    "Installs the checked drivers. This asks for administrator approval and tries to create a restore point.",
+                    delegate { form.DialogResult = DialogResult.OK; });
                 install.Enabled = false;
+                install.TabIndex = 1;
                 list.ItemCheck += delegate(object sender, ItemCheckEventArgs e) {
                     if (list.Items[e.Index].SubItems[5].Text != "Ready for selection") { e.NewValue = CheckState.Unchecked; }
                     install.Enabled = list.CheckedItems.Count + (e.NewValue == CheckState.Checked ? 1 : 0)
                         - (e.CurrentValue == CheckState.Checked ? 1 : 0) > 0;
                 };
+                var cancel = AddButton(new Button(), "&Cancel", "Cancel", "Closes this list without installing drivers.",
+                    delegate { form.DialogResult = DialogResult.Cancel; });
+                cancel.TabIndex = 2;
                 footer.Controls.Add(install);
+                footer.Controls.Add(cancel);
                 form.Controls.Add(list);
                 form.Controls.Add(help);
                 form.Controls.Add(footer);
+                form.CancelButton = cancel;
+                form.AccessibleDescription = "Drivers offered by Windows Update.";
                 if (form.ShowDialog(this) != DialogResult.OK) { return; }
                 var choices = new List<string>();
                 foreach (ListViewItem item in list.CheckedItems) { choices.Add((string)item.Tag); }
                 if (choices.Count > 0) { StartSetup("install-drivers", string.Join(";", choices)); }
             }
         }
-        catch (IOException ex) { log.AppendText(ex.Message + Environment.NewLine); }
+        catch (IOException ex)
+        {
+            log.AppendText(ex.Message + Environment.NewLine);
+            status.SetText(ex.Message, ex.Message, true);
+        }
     }
 
     private void UndoSettings()
@@ -658,11 +986,18 @@ public sealed class SetupWindow : Form
             if (WorkerProcess.FileDigest(undoPath) != undoDigest)
             {
                 log.AppendText("The backup file changed after setup. Registry restore paused." + Environment.NewLine);
+                status.SetText("The backup file changed after setup. Registry restore paused.",
+                    "The backup file changed after setup. Registry restore paused.", true);
                 return;
             }
             StartSetup("undo", "");
         }
-        catch (Exception ex) { RestoreRunControls(); log.AppendText(ex.Message + Environment.NewLine); }
+        catch (Exception ex)
+        {
+            RestoreRunControls();
+            log.AppendText(ex.Message + Environment.NewLine);
+            status.SetText(ex.Message, ex.Message, true);
+        }
     }
 
     private void OpenReport()
@@ -673,6 +1008,10 @@ public sealed class SetupWindow : Form
     private void OpenCommand(string file, string arguments)
     {
         try { Process.Start(new ProcessStartInfo(file, arguments) { UseShellExecute = true }); }
-        catch (Exception ex) { log.AppendText(ex.Message + Environment.NewLine); }
+        catch (Exception ex)
+        {
+            log.AppendText(ex.Message + Environment.NewLine);
+            status.SetText(ex.Message, ex.Message, true);
+        }
     }
 }

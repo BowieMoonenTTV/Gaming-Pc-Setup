@@ -34,6 +34,8 @@ $driverInventory = @{ Name = 'Installed driver inventory'; Seconds = 12; Run = {
         Select-Object DeviceClass,DeviceName,DriverProviderName,DriverVersion,DriverDate,IsSigned)
 } }
 
+$restorePointStep = @{ Name = 'System restore point'; Seconds = 20; Run = { New-SetupRestorePoint } }
+
 switch ($runMode) {
     'overview' {
         Save-DeviceOverview
@@ -41,6 +43,7 @@ switch ($runMode) {
     }
     'full' {
         $steps = @(
+            $restorePointStep
             @{ Name = 'System hardware inventory'; Seconds = 15; Run = { Invoke-InventoryChecks $platformChecks } }
             @{ Name = 'Peripherals and device status'; Seconds = 9; Run = { Invoke-InventoryChecks $deviceChecks } }
             $windowsUpdateStep
@@ -61,13 +64,14 @@ switch ($runMode) {
         $steps = $platformChecks + $deviceChecks + @($driverInventory,$finalStep)
     }
     'hardware-vlc' {
-        $steps = $platformChecks + $deviceChecks + @(
+        $steps = @($restorePointStep) + $platformChecks + $deviceChecks + @(
             @{ Name = 'VLC Media Player'; Seconds = 35; Run = { Install-Apps @('VideoLAN.VLC') } }
             $finalStep
         )
     }
     'utilities' {
         $steps = @(
+            $restorePointStep
             @{ Name = 'VLC, 7-Zip and HWiNFO'; Seconds = 100; Run = { Install-Apps @('VideoLAN.VLC','7zip.7zip','REALiX.HWiNFO') } }
             $finalStep
         )
@@ -81,12 +85,14 @@ switch ($runMode) {
     }
     'install-drivers' {
         $steps = @(
+            $restorePointStep
             @{ Name = 'Install selected matching drivers'; Seconds = 240; Run = { Install-SelectedDrivers } }
             $finalStep
         )
     }
     'repair' {
         $steps = @(
+            $restorePointStep
             @{ Name = 'Repair Windows component store'; Seconds = 360; Run = {
                 Invoke-WindowsRepair 'dism.exe' @('/Online','/Cleanup-Image','/RestoreHealth','/LimitAccess') 'DISM'
             } }
@@ -98,6 +104,7 @@ switch ($runMode) {
     }
     'hwinfo' {
         $steps = @(
+            $restorePointStep
             @{ Name = 'Install or update HWiNFO'; Seconds = 60; Run = { Install-Apps @('REALiX.HWiNFO') } }
             $finalStep
         )
@@ -105,6 +112,7 @@ switch ($runMode) {
     'apps' {
         $count = @($env:GAMING_PC_SELECTED_APPS -split ';' | Where-Object { $_ }).Count
         $steps = @(
+            $restorePointStep
             @{ Name = 'Install selected apps'; Seconds = 45 * $count; Run = { Install-SelectedApps } }
             $finalStep
         )
@@ -123,6 +131,7 @@ switch ($runMode) {
     }
     'privacy' {
         $steps = @(
+            $restorePointStep
             @{ Name = 'Windows privacy and preferences'; Seconds = 7; Run = { Set-WindowsPrivacy } }
             @{ Name = 'Remove optional Windows apps'; Seconds = 15; Run = { Remove-OptionalApps } }
             $finalStep

@@ -64,13 +64,17 @@ public static class WindowSmoke
         {
             var mode = (ComboBox)Field("mode").GetValue(form);
             var start = (Button)Field("start").GetValue(form);
-            Require(start.Text == "Run", "The first run should be labeled Run.");
+            Require(start.Text == "&Run", "The first run should be labeled Run.");
+            Require(form.Font.SizeInPoints >= 11.5f, "Main font should be about 12pt.");
             Field("ranCurrentMode").SetValue(form, true);
             typeof(SetupWindow).GetMethod("RestoreRunControls",
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(form, null);
-            Require(start.Text == "Run again", "The completed mode should offer Run again.");
+            Require(start.Text == "Run &again", "The completed mode should offer Run again.");
             mode.SelectedItem = "Choose apps";
-            Require(start.Text == "Run", "The newly selected mode should be labeled Run.");
+            Require(start.Text == "&Run", "The newly selected mode should be labeled Run.");
+            Require(mode.AccessibleDescription != null && mode.AccessibleDescription.IndexOf("NVDA", StringComparison.Ordinal) >= 0,
+                "Choose apps should describe NVDA as optional.");
+            CheckAccessibility(form);
 
             if (!string.IsNullOrEmpty(screenshot))
             {
@@ -94,6 +98,133 @@ public static class WindowSmoke
                     image.Save(screenshot, System.Drawing.Imaging.ImageFormat.Png);
                 }
             }
+        }
+    }
+
+    private static Button FindButton(Control root, string accessibleName)
+    {
+        foreach (Control child in root.Controls)
+        {
+            var button = child as Button;
+            if (button != null && button.AccessibleName == accessibleName) { return button; }
+            var found = FindButton(child, accessibleName);
+            if (found != null) { return found; }
+        }
+        return null;
+    }
+
+    private static void RequireAccessibleButtons(Control root)
+    {
+        foreach (Control child in root.Controls)
+        {
+            var button = child as Button;
+            if (button != null)
+            {
+                Require(!string.IsNullOrEmpty(button.AccessibleName), "Missing accessible name on " + button.Text);
+                Require(!string.IsNullOrEmpty(button.AccessibleDescription), "Missing accessible description on " + button.AccessibleName);
+                Require(button.Text == "Running..." || button.Text.IndexOf('&') >= 0,
+                    "Missing Alt-key mnemonic on " + button.AccessibleName);
+            }
+            RequireAccessibleButtons(child);
+        }
+    }
+
+    private static void RequireOnScreen(Control parent, ref int buttons)
+    {
+        foreach (Control child in parent.Controls)
+        {
+            if (!child.Visible || child.Width <= 0 || child.Height <= 0) { continue; }
+            if (child is Button || child is ComboBox || child is ProgressTrack)
+            {
+                if (child is Button) { buttons++; }
+                if (child.Left < -1 || child.Top < -1 ||
+                    child.Right > parent.ClientSize.Width + 2 ||
+                    child.Bottom > parent.ClientSize.Height + 2)
+                {
+                    throw new InvalidOperationException(
+                        "Clipped control '" + child.Text + "' at " + child.Bounds +
+                        " inside " + parent.GetType().Name + " " + parent.ClientSize);
+                }
+            }
+            RequireOnScreen(child, ref buttons);
+        }
+    }
+
+    private static void CheckAccessibility(SetupWindow form)
+    {
+        RequireAccessibleButtons(form);
+        var grok = FindButton(form, "Grok Bot");
+        Require(grok != null && grok.AccessibleDescription.IndexOf("https://grok.com/bot/download", StringComparison.Ordinal) >= 0,
+            "Grok Bot should open the download page and must not be an installer.");
+        var sensors = (Button)Field("sensors").GetValue(form);
+        var mode = (ComboBox)Field("mode").GetValue(form);
+        var start = (Button)Field("start").GetValue(form);
+        var log = (RichTextBox)Field("log").GetValue(form);
+        var track = (ProgressTrack)Field("track").GetValue(form);
+        Require(sensors.TabIndex < mode.TabIndex && mode.TabIndex < track.TabIndex
+            && track.TabIndex < start.TabIndex && start.TabIndex < log.TabIndex,
+            "Tab order should move from sensors to the run mode, progress, Run, and then the log.");
+        Require(!string.IsNullOrEmpty(log.AccessibleName) && !string.IsNullOrEmpty(mode.AccessibleName),
+            "The log and run mode need accessible names.");
+
+        var choices = (string[,])typeof(SetupWindow).GetField("AppChoices",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null);
+        var found = 0;
+        string nvda = null;
+        for (var i = 0; i < choices.GetLength(0); i++)
+        {
+            var id = choices[i, 2];
+            if (id == "Piriform.Speccy" || id == "Bitwarden.Bitwarden" || id == "Tailscale.Tailscale") { found++; }
+            if (id == "NVAccess.NVDA") { found++; nvda = choices[i, 1]; }
+        }
+        Require(found == 4, "Speccy, Bitwarden, Tailscale and NVDA should be optional apps.");
+        Require(nvda != null && nvda.IndexOf("check", StringComparison.OrdinalIgnoreCase) >= 0,
+            "NVDA should say it installs only if checked.");
+
+        typeof(SetupWindow).GetMethod("ShowProgress",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            .Invoke(form, new object[] { 40, "Installing tools", "00:01:00 left" });
+        var status = (Label)Field("status").GetValue(form);
+        Require(status.Text == "Installing tools" && status.AccessibleName == "Installing tools",
+            "Status text should be exposed to screen readers.");
+        Require(status.AccessibleRole == AccessibleRole.StatusBar, "Status should be a status region.");
+        Require(track.AccessibleRole == AccessibleRole.ProgressBar, "Progress should be a progress bar.");
+        Require(track.AccessibilityObject.Value.IndexOf("40", StringComparison.Ordinal) >= 0,
+            "Progress value should be exposed to screen readers.");
+
+        var contrast = FindButton(form, "High contrast");
+        Require(contrast != null, "High contrast should be a button.");
+        if (SystemInformation.HighContrast)
+        {
+            Require(form.BackColor.ToArgb() == SystemColors.Window.ToArgb(),
+                "Windows high contrast should use the system window color.");
+            contrast.PerformClick();
+            Require(status.Text.IndexOf("Windows high contrast", StringComparison.Ordinal) >= 0,
+                "The high contrast button should explain Windows high contrast mode.");
+        }
+        else
+        {
+            Require(form.BackColor.ToArgb() == Color.FromArgb(23, 22, 42).ToArgb(), "Standard background should be unchanged.");
+            contrast.PerformClick();
+            Require(form.BackColor.ToArgb() == Color.Black.ToArgb(), "Forced high contrast should use a black background.");
+            Require(contrast.AccessibleName == "Standard colors", "High contrast should offer a way back to standard colors.");
+            contrast.PerformClick();
+            Require(form.BackColor.ToArgb() == Color.FromArgb(23, 22, 42).ToArgb(), "Standard colors should return.");
+        }
+
+        Field("liveDashboard").SetValue(form, false);
+        form.Show();
+        try
+        {
+            Application.DoEvents();
+            ((System.Windows.Forms.Timer)Field("timer").GetValue(form)).Stop();
+            var seen = 0;
+            RequireOnScreen(form, ref seen);
+            Require(seen >= 8, "Expected the main buttons to be laid out on screen.");
+        }
+        finally
+        {
+            form.Hide();
         }
     }
 

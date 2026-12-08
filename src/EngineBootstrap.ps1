@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 $runMode = $env:GAMING_PC_SETUP_MODE
-if (-not $runMode) { $runMode = 'full' }
+if (-not $runMode) { $runMode = 'hardware' }
 if ($runMode -notin @('full','hardware','hardware-vlc','utilities','drivers','install-drivers','repair','overview','preview','privacy','hwinfo','undo','apps')) {
     throw 'Unknown setup action.'
 }
