@@ -72,8 +72,20 @@ public static class WindowSmoke
             Require(start.Text == "Run &again", "The completed mode should offer Run again.");
             mode.SelectedItem = "Choose apps";
             Require(start.Text == "&Run", "The newly selected mode should be labeled Run.");
-            Require(mode.AccessibleDescription != null && mode.AccessibleDescription.IndexOf("NVDA", StringComparison.Ordinal) >= 0,
-                "Choose apps should describe NVDA as optional.");
+            Require(mode.AccessibleDescription != null && mode.AccessibleDescription.IndexOf("checked", StringComparison.OrdinalIgnoreCase) >= 0,
+                "Choose apps should say only checked apps are installed.");
+            Field("liveDashboard").SetValue(form, false);
+            form.Show();
+            ((System.Windows.Forms.Timer)Field("timer").GetValue(form)).Stop();
+            var picker = (Control)Field("appPicker").GetValue(form);
+            Require(picker.Visible, "Choose apps should show the checklist.");
+            form.Hide();
+            var list = (CheckedListBox)Field("appList").GetValue(form);
+            Require(list.Items.Count >= 10, "The checklist should list the app groups.");
+            Require(!string.IsNullOrEmpty(list.AccessibleName), "The checklist needs an accessible name.");
+            for (var i = 0; i < list.Items.Count; i++) { list.SetItemChecked(i, false); }
+            list.SetItemChecked(0, true);
+            Require(form.SelectedWingetIds() == "Mozilla.Firefox", "The run plan should contain only Firefox. " + form.SelectedWingetIds());
             CheckAccessibility(form);
 
             if (!string.IsNullOrEmpty(screenshot))
@@ -99,6 +111,7 @@ public static class WindowSmoke
                 }
             }
         }
+        CheckFailedStart(batch);
     }
 
     private static Button FindButton(Control root, string accessibleName)
@@ -174,10 +187,11 @@ public static class WindowSmoke
         for (var i = 0; i < choices.GetLength(0); i++)
         {
             var id = choices[i, 2];
-            if (id == "Piriform.Speccy" || id == "Bitwarden.Bitwarden" || id == "Tailscale.Tailscale") { found++; }
+            if (id == "Bitwarden.Bitwarden" || id == "Tailscale.Tailscale") { found++; }
             if (id == "NVAccess.NVDA") { found++; nvda = choices[i, 1]; }
+            if (id == "Piriform.Speccy") { throw new InvalidOperationException("Speccy must not be a WinGet choice."); }
         }
-        Require(found == 4, "Speccy, Bitwarden, Tailscale and NVDA should be optional apps.");
+        Require(found == 3, "Bitwarden, Tailscale and NVDA should stay optional apps.");
         Require(nvda != null && nvda.IndexOf("check", StringComparison.OrdinalIgnoreCase) >= 0,
             "NVDA should say it installs only if checked.");
 
@@ -231,6 +245,30 @@ public static class WindowSmoke
         finally
         {
             form.Hide();
+        }
+
+        var dead = new Process();
+        Field("worker").SetValue(form, dead);
+        Field("workerStarted").SetValue(form, true);
+        typeof(SetupWindow).GetMethod("OnTimer",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(form, null);
+        Require(Field("worker").GetValue(form) == null, "A closed worker must not crash the timer.");
+    }
+
+    private static void CheckFailedStart(string batch)
+    {
+        using (var form = new SetupWindow(batch, @"C:\Windows\System32\pc-ready-kit-missing.exe", WorkerProcess.FileDigest(batch)))
+        {
+            Field("liveDashboard").SetValue(form, false);
+            typeof(SetupWindow).GetMethod("StartSetup",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                .Invoke(form, new object[] { "hardware", "", "" });
+            var status = (Label)Field("status").GetValue(form);
+            Require(status.AccessibleName.IndexOf("could not start", StringComparison.OrdinalIgnoreCase) >= 0,
+                "A failed start should be announced. " + status.Text);
+            Require(Field("worker").GetValue(form) == null, "A failed start should not keep a process.");
+            typeof(SetupWindow).GetMethod("OnTimer",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(form, null);
         }
     }
 

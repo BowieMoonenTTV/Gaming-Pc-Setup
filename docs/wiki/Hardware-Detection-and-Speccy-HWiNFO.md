@@ -53,9 +53,9 @@ The installed-driver inventory lists class, device name, provider, version, date
 
 ## Speccy
 
-Full PC setup installs Speccy with WinGet id `Piriform.Speccy`. That is the only place v0.1.0 installs it. The app picker does not list Speccy.
+Speccy is not installed by Full PC setup and is not required for the hardware report. Hardware numbers come from Windows and, when you connect it, from HWiNFO.
 
-The program does not start Speccy. It does not read a Speccy report. Hardware numbers in this program come from Windows and, when you connect it, from HWiNFO.
+An unchecked option can download Speccy from Piriform at `https://download.ccleaner.com/spsetup.exe` only when you check it. If the download fails or you are offline, the report records that and setup continues. The program does not read a Speccy report.
 
 ## HWiNFO
 
@@ -95,6 +95,6 @@ The window shows `CPU` and `GPU` in degrees Celsius, or "Unavailable" for a miss
 
 [Pull request #1](https://github.com/BowieMoonenTTV/PC-Ready-Kit/pull/1) does not change the Windows inventory queries or the HWiNFO reader.
 
-It adds Speccy to the app picker, still unchecked, with the description "Hardware specifications" and id `Piriform.Speccy`. Full PC setup still installs Speccy. The program still does not launch Speccy or read a Speccy report.
+Speccy is an optional download, not a Full PC setup install. The hardware report does not need it.
 
 The hardware-scan detail line in that branch adds "This does not change the PC." The opening summary announces its text to a screen reader when the text changes. See [Accessibility](Accessibility).

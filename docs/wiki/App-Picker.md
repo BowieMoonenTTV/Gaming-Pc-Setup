@@ -57,14 +57,13 @@ Full PC setup does not open the picker. It installs this fixed list:
 | --- | --- |
 | Steam and Epic Games Launcher | `Valve.Steam` |
 | Steam and Epic Games Launcher | `EpicGames.EpicGamesLauncher` |
-| OBS, VLC, 7-Zip, HWiNFO, Speccy and Malwarebytes | `OBSProject.OBSStudio` |
-| OBS, VLC, 7-Zip, HWiNFO, Speccy and Malwarebytes | `VideoLAN.VLC` |
-| OBS, VLC, 7-Zip, HWiNFO, Speccy and Malwarebytes | `7zip.7zip` |
-| OBS, VLC, 7-Zip, HWiNFO, Speccy and Malwarebytes | `REALiX.HWiNFO` |
-| OBS, VLC, 7-Zip, HWiNFO, Speccy and Malwarebytes | `Piriform.Speccy` |
-| OBS, VLC, 7-Zip, HWiNFO, Speccy and Malwarebytes | `Malwarebytes.Malwarebytes` |
+| OBS, VLC, 7-Zip, HWiNFO and Malwarebytes | `OBSProject.OBSStudio` |
+| OBS, VLC, 7-Zip, HWiNFO and Malwarebytes | `VideoLAN.VLC` |
+| OBS, VLC, 7-Zip, HWiNFO and Malwarebytes | `7zip.7zip` |
+| OBS, VLC, 7-Zip, HWiNFO and Malwarebytes | `REALiX.HWiNFO` |
+| OBS, VLC, 7-Zip, HWiNFO and Malwarebytes | `Malwarebytes.Malwarebytes` |
 
-Speccy (`Piriform.Speccy`) and Malwarebytes (`Malwarebytes.Malwarebytes`) are in that bundle. They are not in the v0.1.0 picker, so Choose apps cannot select them.
+Malwarebytes stays in that bundle. Speccy does not. Choose apps shows a checklist and installs only what you check. Speccy is an optional Piriform download, unchecked by default.
 
 Other modes install a smaller set:
 
@@ -87,7 +86,7 @@ The program does not launch Speccy or Malwarebytes after install. It does try to
 
 The picker help text in that branch says "Nothing is checked yet." The list description says NVDA is never installed unless you check it there.
 
-NVDA is not in Full PC setup or in any other automatic install. The smoke test fails the build if `NVAccess.NVDA` appears in `src/RunModes.ps1`. Speccy stays in the Full PC setup bundle.
+NVDA is not in Full PC setup or in any other automatic install. The smoke test fails the build if `NVAccess.NVDA` or `Piriform.Speccy` appears in `src/RunModes.ps1`. Speccy is not part of Full PC setup.
 
 Bitwarden and Tailscale are picker-only. They are not in the Full PC setup bundle.
 

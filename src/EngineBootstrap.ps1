@@ -32,6 +32,7 @@ Set-Content -LiteralPath $report -Value @(
     'Gaming PC setup and repair for Windows'
 ) -Encoding UTF8
 $issues = [Collections.Generic.List[string]]::new()
+$notes = [Collections.Generic.List[string]]::new()
 
 function Report($value) {
     $value | Out-String -Width 220 | Add-Content -LiteralPath $report
@@ -41,6 +42,11 @@ function Record-Issue([string]$message) {
     $issues.Add($message)
     Write-Warning $message
     Report "Needs attention - $message"
+}
+
+function Add-Note([string]$message) {
+    $notes.Add($message)
+    Report "Note - $message"
 }
 
 $optionalApps = @(

@@ -9,12 +9,16 @@ $windowsUpdateStep = @{ Name = 'Windows Update check'; Seconds = 60; Run = {
     foreach ($update in $result.Updates) { Report $update.Title }
     if ($result.ResultCode -ne 2) { throw "Update search status $($result.ResultCode)." }
     if ($result.Updates.Count -eq 0) { Report 'No software updates reported.' }
+    else { Record-Issue "Windows Update reported $($result.Updates.Count) pending updates." }
     Report 'Open Windows Update to review and install system updates.'
 } }
 $defenderStep = @{ Name = 'Defender signatures and quick scan'; Seconds = 210; Run = {
     try { Update-MpSignature } catch { Record-Issue "Defender signatures - $($_.Exception.Message)" }
     Start-MpScan -ScanType QuickScan
-    Report (Get-MpComputerStatus | Select-Object AMRunningMode,AntivirusEnabled,RealTimeProtectionEnabled,AntivirusSignatureLastUpdated,QuickScanEndTime)
+    $defender = Get-MpComputerStatus
+    Report ($defender | Select-Object AMRunningMode,AntivirusEnabled,RealTimeProtectionEnabled,AntivirusSignatureLastUpdated,QuickScanEndTime)
+    $defenderNote = Test-DefenderPassiveNote $defender
+    if ($defenderNote) { Add-Note $defenderNote }
 } }
 $appInventory = @{ Name = 'Installed apps and startup'; Seconds = 10; Run = {
     $paths = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
@@ -29,9 +33,7 @@ $appInventory = @{ Name = 'Installed apps and startup'; Seconds = 10; Run = {
     Report (Get-CimInstance Win32_StartupCommand | Select-Object -ExpandProperty Name | Sort-Object -Unique)
 } }
 $driverInventory = @{ Name = 'Installed driver inventory'; Seconds = 12; Run = {
-    Report (Get-CimInstance Win32_PnPSignedDriver |
-        Where-Object DeviceName | Sort-Object DeviceClass,DeviceName -Unique |
-        Select-Object DeviceClass,DeviceName,DriverProviderName,DriverVersion,DriverDate,IsSigned)
+    foreach ($line in (Get-DriverReportLines (Get-CimInstance Win32_PnPSignedDriver))) { Report $line }
 } }
 
 $restorePointStep = @{ Name = 'System restore point'; Seconds = 20; Run = { New-SetupRestorePoint } }
@@ -54,8 +56,8 @@ switch ($runMode) {
             @{ Name = 'Steam and Epic Games Launcher'; Seconds = 120; Run = {
                 Install-Apps @('Valve.Steam','EpicGames.EpicGamesLauncher')
             } }
-            @{ Name = 'OBS, VLC, 7-Zip, HWiNFO, Speccy and Malwarebytes'; Seconds = 240; Run = {
-                Install-Apps @('OBSProject.OBSStudio','VideoLAN.VLC','7zip.7zip','REALiX.HWiNFO','Piriform.Speccy','Malwarebytes.Malwarebytes')
+            @{ Name = 'OBS, VLC, 7-Zip, HWiNFO and Malwarebytes'; Seconds = 240; Run = {
+                Install-Apps @('OBSProject.OBSStudio','VideoLAN.VLC','7zip.7zip','REALiX.HWiNFO','Malwarebytes.Malwarebytes')
             } }
             $finalStep
         )
@@ -110,12 +112,23 @@ switch ($runMode) {
         )
     }
     'apps' {
-        $count = @($env:GAMING_PC_SELECTED_APPS -split ';' | Where-Object { $_ }).Count
-        $steps = @(
-            $restorePointStep
-            @{ Name = 'Install selected apps'; Seconds = 45 * $count; Run = { Install-SelectedApps } }
-            $finalStep
-        )
+        $ids = @($env:GAMING_PC_SELECTED_APPS -split ';' | Where-Object { $_ })
+        $speccy = $env:GAMING_PC_SPECCY -eq '1'
+        if ($ids.Count -eq 0 -and -not $speccy) {
+            $steps = @(
+                @{ Name = 'No apps selected'; Seconds = 1; Run = {
+                    Report 'No apps selected. App install was skipped.'
+                    Write-Host 'No apps selected. App install was skipped.'
+                } }
+                $finalStep
+            )
+        } else {
+            $steps = @($restorePointStep)
+            if ($ids.Count -gt 0) {
+                $steps += @{ Name = 'Install selected apps'; Seconds = 45 * $ids.Count; Run = { Install-SelectedApps } }
+            }
+            $steps += $finalStep
+        }
     }
     'undo' {
         $steps = @(

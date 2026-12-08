@@ -35,7 +35,7 @@ The preview can:
 - Run DISM with local repair sources, then System File Checker.
 - Read CPU and GPU temperatures from HWiNFO when that program exposes them.
 
-Full PC setup also installs a fixed bundle. That bundle includes Speccy and Malwarebytes. Speccy is not in the app picker in this preview. See [App picker](App-Picker).
+Full PC setup installs a fixed bundle that includes Malwarebytes and does not include Speccy. Speccy is an optional download. See [App picker](App-Picker).
 
 Setup writes a local report. It does not upload that report.
 

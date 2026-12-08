@@ -31,8 +31,8 @@ public sealed class SetupWindow : Form
         "Hardware scan + VLC", "Driver review", "Repair Windows", "Privacy and debloat" };
     private static readonly string[] ModeDetails = {
         "Read device specs, controllers and installed drivers. This does not change the PC.",
-        "Creates a restore point when it can, then checks updates, scans with Defender, applies preferences and installs the gaming bundle, including Speccy.",
-        "Installs the apps you check. Everything starts unchecked, including Speccy, Bitwarden, Tailscale and NVDA.",
+        "Creates a restore point when it can, then checks updates, scans with Defender, applies preferences and installs the gaming bundle. Speccy is not included.",
+        "Check the list, then run. Only checked apps are installed. Nothing starts checked. If none are checked, app install is skipped.",
         "Creates a restore point when it can, then installs or updates VLC, 7-Zip and HWiNFO.",
         "Creates a restore point when it can, scans hardware, and installs or updates VLC.",
         "Searches Windows Update for matching drivers, then lets you review the list. This does not install drivers.",
@@ -55,7 +55,6 @@ public sealed class SetupWindow : Form
         { "VLC", "Media player", "VideoLAN.VLC" },
         { "7-Zip", "Compressed files", "7zip.7zip" },
         { "HWiNFO", "Hardware monitoring", "REALiX.HWiNFO" },
-        { "Speccy", "Hardware specifications", "Piriform.Speccy" },
         { "Bitwarden", "Password manager", "Bitwarden.Bitwarden" },
         { "Tailscale", "Private network", "Tailscale.Tailscale" },
         { "NVDA", "Screen reader. Installs only if you check it", "NVAccess.NVDA" }
@@ -104,8 +103,18 @@ public sealed class SetupWindow : Form
     private string undoDigest;
     private string sensorPath;
     private string sensorHelp = "HWiNFO waiting for live data";
+    private readonly Panel appPicker = new Panel();
+    private readonly CheckedListBox appList = new CheckedListBox();
+    private readonly ComboBox appGroup = new ComboBox();
+    private readonly CheckBox protectBox = new CheckBox();
+    private readonly List<string> pickerIds = new List<string>();
+    private readonly List<string> pickerGroups = new List<string>();
+    private string userReportPath;
+    private bool reportOffered;
     private string runningMode;
     private bool ranCurrentMode;
+    private bool workerStarted;
+    private bool overviewStarted;
     private bool contrastOn;
     private bool liveDashboard = true;
     private int announcedBucket = -1;
@@ -119,6 +128,13 @@ public sealed class SetupWindow : Form
     {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += delegate(object sender, ThreadExceptionEventArgs args) {
+            CrashLog.Write(args.Exception);
+        };
+        AppDomain.CurrentDomain.UnhandledException += delegate(object sender, UnhandledExceptionEventArgs args) {
+            CrashLog.Write(args.ExceptionObject as Exception);
+        };
         Application.Run(new SetupWindow(batchPath, powershellPath, bundleDigest));
     }
 
@@ -195,6 +211,8 @@ public sealed class SetupWindow : Form
         dashboard.Controls.Add(pcSpecs, 0, 0);
         temperatures.Tag = "accent";
         temperatures.Dock = DockStyle.Fill;
+        temperatures.AutoEllipsis = false;
+        temperatures.AutoSize = false;
         temperatures.AccessibleDescription = "CPU and GPU temperatures when a sensor feed is connected.";
         temperatures.SetText(sensorHelp, sensorHelp, false);
         dashboard.Controls.Add(temperatures, 1, 0);
@@ -316,8 +334,22 @@ public sealed class SetupWindow : Form
         buttons.Controls.AddRange(new Control[] { start, report, review, undo, updates, controllers, grok });
         layout.Controls.Add(buttons, 0, 4);
 
+        BuildAppPicker();
+        var workArea = new TableLayoutPanel {
+            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2,
+            Margin = new Padding(12, 0, 12, 8)
+        };
+        workArea.RowStyles.Add(new RowStyle(SizeType.Absolute, 44F));
+        workArea.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+        protectBox.Text = "Turn on System Protection for C: if it is off";
+        protectBox.Dock = DockStyle.Fill;
+        protectBox.AccessibleName = "Turn on System Protection for drive C if it is off";
+        protectBox.AccessibleDescription = "Unchecked. When checked, a setup that changes this PC may turn System Protection on for drive C before creating a restore point.";
+        protectBox.TabIndex = 16;
+        workArea.Controls.Add(protectBox, 0, 0);
+        var body = new Panel { Dock = DockStyle.Fill };
         log.Dock = DockStyle.Fill;
-        log.Margin = new Padding(12, 0, 12, 8);
+        log.Margin = Padding.Empty;
         log.ReadOnly = true;
         log.DetectUrls = false;
         log.BorderStyle = BorderStyle.None;
@@ -329,7 +361,12 @@ public sealed class SetupWindow : Form
         log.AccessibleDescription = "Setup output. Move here to read lines written during a run.";
         log.TabIndex = 15;
         log.TabStop = true;
-        layout.Controls.Add(log, 0, 5);
+        appPicker.Dock = DockStyle.Fill;
+        appPicker.Visible = false;
+        body.Controls.Add(log);
+        body.Controls.Add(appPicker);
+        workArea.Controls.Add(body, 0, 1);
+        layout.Controls.Add(workArea, 0, 5);
 
         mode.SelectedIndexChanged += delegate {
             if (mode.SelectedIndex < 0) { return; }
@@ -339,20 +376,18 @@ public sealed class SetupWindow : Form
             start.AccessibleDescription = "Runs " + ModeNames[mode.SelectedIndex] + ". " + detail;
             ranCurrentMode = false;
             UpdateRunLabel();
+            ShowAppPicker(RunModes[mode.SelectedIndex] == "apps" && !workerStarted);
         };
         mode.SelectedIndex = 0;
 
         timer.Interval = 150;
-        timer.Tick += delegate {
-            if (worker != null) { UpdateSetup(); }
-            UpdateDashboard();
-        };
+        timer.Tick += delegate { OnTimer(); };
         Shown += delegate {
             if (liveDashboard) { BeginOverview(); }
-            timer.Start();
+            if (!IsDisposed) { timer.Start(); }
         };
         FormClosing += delegate(object sender, FormClosingEventArgs e) {
-            if (worker != null && e.CloseReason == CloseReason.UserClosing)
+            if (workerStarted && worker != null && e.CloseReason == CloseReason.UserClosing)
             {
                 e.Cancel = true;
                 status.SetText("Setup is still running. Keep this window open.",
@@ -370,8 +405,62 @@ public sealed class SetupWindow : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { SystemEvents.UserPreferenceChanged -= SystemPreferenceChanged; }
+        if (disposing)
+        {
+            SystemEvents.UserPreferenceChanged -= SystemPreferenceChanged;
+            timer.Stop();
+            ReleaseProcess(ref worker, ref workerStarted, false);
+            ReleaseProcess(ref overview, ref overviewStarted, false);
+            timer.Dispose();
+        }
         base.Dispose(disposing);
+    }
+
+    private void OnTimer()
+    {
+        try
+        {
+            if (workerStarted) { UpdateSetup(); }
+            UpdateDashboard();
+        }
+        catch (InvalidOperationException)
+        {
+            timer.Stop();
+            workerStarted = false;
+            overviewStarted = false;
+            ShowProgress(completed, "PC Ready Kit lost track of a Windows process. See the log.", "ETA unavailable");
+            log.AppendText("A Windows process was already closed." + Environment.NewLine);
+        }
+    }
+
+    private static bool TryReadProcess(Process process, out bool exited, out int exitCode)
+    {
+        exited = false;
+        exitCode = 0;
+        if (process == null) { return false; }
+        try
+        {
+            exited = process.HasExited;
+            if (exited) { exitCode = process.ExitCode; }
+            return true;
+        }
+        catch (InvalidOperationException) { return false; }
+        catch (Win32Exception) { return false; }
+    }
+
+    private void ReleaseProcess(ref Process process, ref bool started, bool restartTimer)
+    {
+        timer.Stop();
+        var current = process;
+        process = null;
+        started = false;
+        if (current != null)
+        {
+            try { current.Dispose(); }
+            catch (InvalidOperationException) { }
+            catch (Win32Exception) { }
+        }
+        if (restartTimer && !IsDisposed) { timer.Start(); }
     }
 
     private void SystemPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
@@ -545,20 +634,198 @@ public sealed class SetupWindow : Form
         return button;
     }
 
+    private void BuildAppPicker()
+    {
+        string[][] options = {
+            new[] { "Browsers", "Firefox", "Mozilla.Firefox" },
+            new[] { "Browsers", "Brave", "Brave.Brave" },
+            new[] { "Browsers", "Chrome", "Google.Chrome" },
+            new[] { "Chat", "Discord", "Discord.Discord" },
+            new[] { "Game launchers", "Steam", "Valve.Steam" },
+            new[] { "Game launchers", "Epic Games", "EpicGames.EpicGamesLauncher" },
+            new[] { "Game launchers", "GOG Galaxy", "GOG.Galaxy" },
+            new[] { "Game launchers", "Ubisoft Connect", "Ubisoft.Connect" },
+            new[] { "Game launchers", "EA app", "ElectronicArts.EADesktop" },
+            new[] { "Game launchers", "Battle.net", "Blizzard.BattleNet" },
+            new[] { "Media and tools", "OBS Studio", "OBSProject.OBSStudio" },
+            new[] { "Media and tools", "VLC", "VideoLAN.VLC" },
+            new[] { "Media and tools", "7-Zip", "7zip.7zip" },
+            new[] { "Media and tools", "HWiNFO", "REALiX.HWiNFO" },
+            new[] { "Media and tools", "Malwarebytes", "Malwarebytes.Malwarebytes" },
+            new[] { "Optional", "Optional: download Speccy (Piriform) for a detailed hardware view", "speccy" },
+            new[] { "Optional", "Bitwarden", "Bitwarden.Bitwarden" },
+            new[] { "Optional", "Tailscale", "Tailscale.Tailscale" },
+            new[] { "Optional", "NVDA", "NVAccess.NVDA" }
+        };
+        appPicker.BackColor = card;
+        appList.Dock = DockStyle.Fill;
+        appList.CheckOnClick = true;
+        appList.IntegralHeight = false;
+        appList.BackColor = card;
+        appList.ForeColor = ink;
+        appList.AccessibleName = "Choose apps";
+        appList.AccessibleDescription = "All apps start unchecked. Space checks the focused app. Run installs only the checked apps.";
+        appList.TabIndex = 20;
+        var seen = new List<string>();
+        for (var i = 0; i < options.Length; i++)
+        {
+            if (!seen.Contains(options[i][0])) { seen.Add(options[i][0]); }
+            appList.Items.Add(options[i][0] + ": " + options[i][1]);
+            pickerGroups.Add(options[i][0]);
+            pickerIds.Add(options[i][2]);
+        }
+        appGroup.DropDownStyle = ComboBoxStyle.DropDownList;
+        appGroup.AccessibleName = "App group";
+        appGroup.AccessibleDescription = "Choose a group, then select all in that group.";
+        appGroup.TabIndex = 21;
+        appGroup.Width = 180;
+        foreach (var name in seen) { appGroup.Items.Add(name); }
+        if (appGroup.Items.Count > 0) { appGroup.SelectedIndex = 0; }
+        var tools = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 48, WrapContents = false };
+        var selectGroup = AddButton(new Button(), "Select all in &group", "Select all in group",
+            "Checks every app in the selected group.", SelectAppGroup);
+        selectGroup.TabIndex = 22;
+        var clear = AddButton(new Button(), "Clear &all", "Clear all",
+            "Unchecks every app.", ClearApps);
+        clear.TabIndex = 23;
+        tools.Controls.Add(appGroup);
+        tools.Controls.Add(selectGroup);
+        tools.Controls.Add(clear);
+        var help = new Label {
+            Text = "Choose apps. Nothing is checked until you check it.",
+            Dock = DockStyle.Top, Height = 28, ForeColor = muted
+        };
+        appPicker.Controls.Add(appList);
+        appPicker.Controls.Add(tools);
+        appPicker.Controls.Add(help);
+        LoadAppSelection();
+        appList.ItemCheck += delegate {
+            if (IsHandleCreated) { BeginInvoke(new Action(SaveAppSelection)); }
+        };
+    }
+
+    private void ShowAppPicker(bool show)
+    {
+        appPicker.Visible = show;
+        log.Visible = !show;
+        if (show) { appPicker.BringToFront(); }
+    }
+
+    private void SelectAppGroup()
+    {
+        var group = appGroup.SelectedItem as string;
+        if (group == null) { return; }
+        for (var i = 0; i < pickerGroups.Count; i++)
+        {
+            if (pickerGroups[i] == group) { appList.SetItemChecked(i, true); }
+        }
+        SaveAppSelection();
+    }
+
+    private void ClearApps()
+    {
+        for (var i = 0; i < appList.Items.Count; i++) { appList.SetItemChecked(i, false); }
+        SaveAppSelection();
+    }
+
+    private string SelectionFolder()
+    {
+        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PC Ready Kit");
+        Directory.CreateDirectory(root);
+        return Path.Combine(root, "apps.json");
+    }
+
+    private void SaveAppSelection()
+    {
+        try
+        {
+            var builder = new StringBuilder();
+            builder.Append("{\"apps\":[");
+            var first = true;
+            for (var i = 0; i < appList.Items.Count; i++)
+            {
+                if (!appList.GetItemChecked(i) || pickerIds[i] == "speccy") { continue; }
+                if (!first) { builder.Append(','); }
+                first = false;
+                builder.Append('"').Append(pickerIds[i]).Append('"');
+            }
+            builder.Append("],\"speccy\":").Append(SpeccyChecked() ? "true" : "false");
+            builder.Append(",\"protect\":").Append(protectBox.Checked ? "true" : "false").Append('}');
+            File.WriteAllText(SelectionFolder(), builder.ToString());
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    private void LoadAppSelection()
+    {
+        try
+        {
+            var path = SelectionFolder();
+            if (!File.Exists(path)) { return; }
+            var json = File.ReadAllText(path);
+            for (var i = 0; i < pickerIds.Count; i++)
+            {
+                if (pickerIds[i] == "speccy")
+                {
+                    appList.SetItemChecked(i, json.IndexOf("\"speccy\":true", StringComparison.Ordinal) >= 0);
+                }
+                else
+                {
+                    appList.SetItemChecked(i, json.IndexOf("\"" + pickerIds[i] + "\"", StringComparison.Ordinal) >= 0);
+                }
+            }
+            protectBox.Checked = json.IndexOf("\"protect\":true", StringComparison.Ordinal) >= 0;
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    private bool SpeccyChecked()
+    {
+        for (var i = 0; i < pickerIds.Count; i++)
+        {
+            if (pickerIds[i] == "speccy" && appList.GetItemChecked(i)) { return true; }
+        }
+        return false;
+    }
+
+    internal string SelectedWingetIds()
+    {
+        var ids = new List<string>();
+        for (var i = 0; i < pickerIds.Count; i++)
+        {
+            if (pickerIds[i] != "speccy" && appList.GetItemChecked(i)) { ids.Add(pickerIds[i]); }
+        }
+        return string.Join(";", ids.ToArray());
+    }
+
     private void BeginOverview()
     {
+        Process started = null;
         try
         {
             var directory = WorkerProcess.RunFolder(false);
             overviewPath = Path.Combine(directory, "overview.txt");
             var info = WorkerProcess.StartInfo(powershellPath, batchPath, bundleDigest, "overview", directory,
                 new Dictionary<string, string>());
-            overview = Process.Start(info);
+            started = new Process { StartInfo = info };
+            if (!started.Start()) { throw new InvalidOperationException("Windows did not start the hardware summary."); }
+            overview = started;
+            overviewStarted = true;
+            started = null;
             overview.BeginOutputReadLine();
             overview.BeginErrorReadLine();
         }
         catch (Exception ex)
         {
+            overviewStarted = false;
+            if (overview != null) { ReleaseProcess(ref overview, ref overviewStarted, false); }
+            if (started != null)
+            {
+                try { started.Dispose(); }
+                catch (InvalidOperationException) { }
+            }
             pcSpecs.SetText("Hardware summary unavailable. " + ex.Message,
                 "Hardware summary unavailable. " + ex.Message, true);
         }
@@ -566,20 +833,28 @@ public sealed class SetupWindow : Form
 
     private void UpdateDashboard()
     {
-        if (overview != null && overview.HasExited)
+        if (overviewStarted && overview != null)
         {
-            overview.Dispose();
-            overview = null;
-            try
+            bool overviewExited;
+            int ignored;
+            if (!TryReadProcess(overview, out overviewExited, out ignored))
             {
-                var text = File.Exists(overviewPath)
-                    ? File.ReadAllText(overviewPath).Trim()
-                    : "Hardware summary unavailable. Try Hardware scan only.";
-                pcSpecs.SetText(text, text, true);
+                ReleaseProcess(ref overview, ref overviewStarted, true);
             }
-            catch (IOException)
+            else if (overviewExited)
             {
-                pcSpecs.SetText("Hardware summary unavailable.", "Hardware summary unavailable.", true);
+                ReleaseProcess(ref overview, ref overviewStarted, true);
+                try
+                {
+                    var text = File.Exists(overviewPath)
+                        ? File.ReadAllText(overviewPath).Trim()
+                        : "Hardware summary unavailable. Try Hardware scan only.";
+                    pcSpecs.SetText(text, text, true);
+                }
+                catch (IOException)
+                {
+                    pcSpecs.SetText("Hardware summary unavailable.", "Hardware summary unavailable.", true);
+                }
             }
         }
 
@@ -613,7 +888,7 @@ public sealed class SetupWindow : Form
     private void WaitForMonitor()
     {
         sensorPath = null;
-        sensorHelp = "In HWiNFO Sensors Settings, enable Shared Memory Support.";
+        sensorHelp = "In HWiNFO Sensors Settings,\r\nenable Shared Memory Support.";
         lastSensorRead = DateTime.MinValue;
         UpdateDashboard();
     }
@@ -641,13 +916,15 @@ public sealed class SetupWindow : Form
 
     private void StartSetup(string selectedMode, string selectedDrivers, string selectedApps = "")
     {
-        if (worker != null) { return; }
+        if (workerStarted) { return; }
+        Process started = null;
         try
         {
             var elevated = WorkerProcess.RequiresElevation(selectedMode);
             runFolder = WorkerProcess.RunFolder(elevated);
             runningMode = selectedMode;
             log.Clear();
+            ShowAppPicker(false);
             mode.Enabled = start.Enabled = report.Enabled = review.Enabled = undo.Enabled =
                 preview.Enabled = options.Enabled = sensors.Enabled = csv.Enabled = false;
             start.Text = "Running...";
@@ -655,22 +932,28 @@ public sealed class SetupWindow : Form
             announcedBucket = -1;
             closedStreams = 0;
             workerExitedAt = null;
+            reportOffered = false;
             var selection = new Dictionary<string, string> {
                 { "GAMING_PC_TWEAKS", string.Join(";", tweaks) },
                 { "GAMING_PC_SELECTED_DRIVERS", selectedDrivers },
                 { "GAMING_PC_SELECTED_APPS", selectedApps },
                 { "GAMING_PC_UNDO_PATH", selectedMode == "undo" ? undoPath : "" },
-                { "GAMING_PC_UNDO_DIGEST", selectedMode == "undo" ? undoDigest : "" }
+                { "GAMING_PC_UNDO_DIGEST", selectedMode == "undo" ? undoDigest : "" },
+                { "GAMING_PC_SPECCY", SpeccyChecked() ? "1" : "" },
+                { "GAMING_PC_ENABLE_RESTORE", protectBox.Checked ? "1" : "" }
             };
             var info = WorkerProcess.StartInfo(powershellPath, batchPath, bundleDigest, selectedMode, runFolder, selection);
-            ShowProgress(0, info.UseShellExecute ? "Awaiting administrator approval" : "Starting Windows setup", "Estimating time");
-            worker = new Process { StartInfo = info };
+            ShowProgress(0, info.UseShellExecute ? "Awaiting administrator approval" : "Starting PC Ready Kit", "Estimating time");
+            started = new Process { StartInfo = info };
             if (info.RedirectStandardOutput)
             {
-                worker.OutputDataReceived += ReceiveOutput;
-                worker.ErrorDataReceived += ReceiveOutput;
+                started.OutputDataReceived += ReceiveOutput;
+                started.ErrorDataReceived += ReceiveOutput;
             }
-            worker.Start();
+            if (!started.Start()) { throw new InvalidOperationException("Windows did not start the setup process."); }
+            worker = started;
+            workerStarted = true;
+            started = null;
             reportPath = Path.Combine(runFolder, "report.txt");
             if (elevated) { elevatedLog = new WorkerLog(runFolder); }
             if (info.RedirectStandardOutput)
@@ -678,16 +961,26 @@ public sealed class SetupWindow : Form
                 worker.BeginOutputReadLine();
                 worker.BeginErrorReadLine();
             }
+            if (!IsDisposed) { timer.Start(); }
         }
         catch (Exception ex)
         {
-            if (worker != null) { worker.Dispose(); worker = null; }
+            workerStarted = false;
+            if (worker != null) { ReleaseProcess(ref worker, ref workerStarted, false); }
+            if (started != null)
+            {
+                try { started.Dispose(); }
+                catch (InvalidOperationException) { }
+                catch (Win32Exception) { }
+            }
             log.AppendText(ex.Message + Environment.NewLine);
             RestoreRunControls();
             var windowsError = ex as Win32Exception;
             var message = windowsError != null && windowsError.NativeErrorCode == 1223
-                ? "Administrator approval canceled" : "Setup could not start";
+                ? "Administrator approval was canceled. Nothing was changed."
+                : "PC Ready Kit could not start. Nothing was changed.";
             ShowProgress(0, message, "ETA unavailable");
+            ShowAppPicker(selectedMode == "apps");
         }
     }
 
@@ -709,7 +1002,7 @@ public sealed class SetupWindow : Form
 
     private void UpdateRunLabel()
     {
-        if (worker != null)
+        if (workerStarted)
         {
             start.Text = "Running...";
             start.AccessibleName = "Running";
@@ -728,7 +1021,22 @@ public sealed class SetupWindow : Form
 
     private void UpdateSetup()
     {
-        var exited = worker.HasExited;
+        if (!workerStarted || worker == null) { return; }
+        bool exited;
+        int exitCode;
+        if (!TryReadProcess(worker, out exited, out exitCode))
+        {
+            if (elevatedLog != null) { elevatedLog.Dispose(); elevatedLog = null; }
+            ReleaseProcess(ref worker, ref workerStarted, true);
+            RestoreRunControls();
+            var lost = completed >= 100
+                ? "Setup finished. The setup process was already closed."
+                : "PC Ready Kit lost track of the setup process. See the log.";
+            ShowProgress(completed, lost, completed >= 100 ? "00:00:00 left" : "ETA unavailable");
+            log.AppendText("The setup process was already closed." + Environment.NewLine);
+            OfferReport();
+            return;
+        }
         if (elevatedLog != null) { elevatedLog.Read(output.Enqueue, exited); }
         DrainOutput();
         track.Tick(DateTime.UtcNow - lastProgressAt >= TimeSpan.FromSeconds(2) && completed < 100);
@@ -738,10 +1046,8 @@ public sealed class SetupWindow : Form
             DateTime.UtcNow - workerExitedAt.Value < TimeSpan.FromSeconds(2)) { return; }
 
         DrainOutput();
-        var exitCode = worker.ExitCode;
         if (elevatedLog != null) { elevatedLog.Dispose(); elevatedLog = null; }
-        worker.Dispose();
-        worker = null;
+        ReleaseProcess(ref worker, ref workerStarted, true);
         track.Tick(false);
         if (runningMode == RunModes[mode.SelectedIndex]) { ranCurrentMode = true; }
         if (runningMode == "drivers") { driverPath = Path.Combine(runFolder, "drivers.tsv"); }
@@ -754,6 +1060,8 @@ public sealed class SetupWindow : Form
         }
         if (exitCode == 0 && runningMode == "undo") { undoPath = null; undoDigest = null; }
         RestoreRunControls();
+        OfferReport();
+        ShowAppPicker(runningMode == "apps" && !workerStarted);
         if (exitCode == 0) {
             var message = runningMode == "undo" ? "Settings restored. Sign out to refresh Windows preferences." : "Setup complete";
             ShowProgress(100, message, "00:00:00 left");
@@ -794,6 +1102,11 @@ public sealed class SetupWindow : Form
                 {
                     ShowProgress(value, match.Groups[3].Value, match.Groups[2].Value + " left");
                 }
+            }
+            else if (line.StartsWith("REPORT_COPY ", StringComparison.Ordinal))
+            {
+                userReportPath = line.Substring("REPORT_COPY ".Length).Trim();
+                status.SetText("Report saved to " + userReportPath, "Report saved to " + userReportPath, true);
             }
             else if (line.StartsWith(">>> ", StringComparison.Ordinal))
             {
@@ -846,7 +1159,16 @@ public sealed class SetupWindow : Form
         var selectedMode = RunModes[mode.SelectedIndex];
         if (selectedMode == "apps")
         {
-            ChooseApps();
+            SaveAppSelection();
+            var ids = SelectedWingetIds();
+            if (ids.Length == 0 && !SpeccyChecked())
+            {
+                ShowAppPicker(false);
+                log.AppendText("No apps selected. App install was skipped." + Environment.NewLine);
+                ShowProgress(0, "No apps selected. App install was skipped.", "");
+                return;
+            }
+            StartSetup("apps", "", ids);
             return;
         }
         StartSetup(selectedMode, "");
@@ -1010,6 +1332,19 @@ public sealed class SetupWindow : Form
         }
     }
 
+    private void OfferReport()
+    {
+        if (reportOffered || string.IsNullOrEmpty(userReportPath)) { return; }
+        reportOffered = true;
+        reportPath = userReportPath;
+        report.Enabled = File.Exists(userReportPath);
+        status.SetText("Report saved to " + userReportPath, "Report saved to " + userReportPath, true);
+        var answer = MessageBox.Show(this,
+            "The report was saved to " + userReportPath + ". Open it now?",
+            "PC Ready Kit", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+        if (answer == DialogResult.Yes) { OpenReport(); }
+    }
+
     private void OpenReport()
     {
         OpenCommand(Path.Combine(Environment.SystemDirectory, "notepad.exe"), "\"" + reportPath + "\"");
@@ -1023,5 +1358,27 @@ public sealed class SetupWindow : Form
             log.AppendText(ex.Message + Environment.NewLine);
             status.SetText(ex.Message, ex.Message, true);
         }
+    }
+}
+
+internal static class CrashLog
+{
+    internal static void Write(Exception ex)
+    {
+        var detail = ex == null ? "Unknown error" : ex.ToString();
+        try
+        {
+            var path = Path.Combine(Path.GetTempPath(), "pc-ready-kit-error.log");
+            File.AppendAllText(path, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + Environment.NewLine + detail + Environment.NewLine);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        try
+        {
+            MessageBox.Show(
+                "PC Ready Kit hit a problem and stopped. The details were saved in pc-ready-kit-error.log in your temporary folder.",
+                "PC Ready Kit", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        catch (InvalidOperationException) { }
     }
 }
