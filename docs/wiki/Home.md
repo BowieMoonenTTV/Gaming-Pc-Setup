@@ -1,5 +1,7 @@
 # PC Ready Kit
 
+![PC Ready Kit icon: pixel-art gaming PC with a green check mark](../../assets/icon-256.png)
+
 PC Ready Kit is a Windows tool for gaming PC setup and repair. The project tagline is "Set up. Tune up. Game on." The descriptive line is "Gaming PC setup and repair for Windows."
 
 The creator is BowieMoonen. The GitHub repository is [BowieMoonenTTV/PC-Ready-Kit](https://github.com/BowieMoonenTTV/PC-Ready-Kit). It was formerly named Gaming-Pc-Setup.

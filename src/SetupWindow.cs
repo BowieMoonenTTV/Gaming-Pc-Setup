@@ -181,6 +181,7 @@ public sealed class SetupWindow : Form
         AutoScaleMode = AutoScaleMode.Dpi;
         Font = new Font("Segoe UI", bodySize);
         Text = "PC Ready Kit";
+        try { Icon = AppIcon.Load(); } catch (ArgumentException) { }
         AccessibleName = "PC Ready Kit";
         AccessibleDescription = "Set up. Tune up. Game on. by COGI Industries. Gaming PC setup and repair for Windows.";
         StartPosition = FormStartPosition.CenterScreen;
@@ -395,7 +396,11 @@ public sealed class SetupWindow : Form
         AddButton(grok, "Gro&k Bot", "Grok Bot",
             "Opens " + GrokBotDownload + " in the browser. Setup does not install Grok Bot.", OpenGrokBot);
         grok.TabIndex = 14;
-        buttons.Controls.AddRange(new Control[] { start, report, review, undo, updates, controllers, grok });
+        var shortcut = AddButton(new Button(), "Create &desktop shortcut", "Create desktop shortcut",
+            "Off until you click it. Saves the PC Ready Kit icon in Local AppData and creates a Desktop shortcut to this program.",
+            CreateDesktopShortcut);
+        shortcut.TabIndex = 15;
+        buttons.Controls.AddRange(new Control[] { start, report, review, undo, updates, controllers, grok, shortcut });
         content.Controls.Add(buttons, 0, 8);
 
         log.Height = 180;
@@ -994,6 +999,41 @@ public sealed class SetupWindow : Form
             appList.MinimumSize = new Size(0, full);
             pickerLayout.RowStyles[2].SizeType = SizeType.Absolute;
             pickerLayout.RowStyles[2].Height = full;
+        }
+    }
+
+    private void CreateDesktopShortcut()
+    {
+        try
+        {
+            var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PC Ready Kit");
+            Directory.CreateDirectory(folder);
+            var iconPath = Path.Combine(folder, "pc-ready-kit.ico");
+            File.WriteAllBytes(iconPath, AppIcon.Bytes());
+            var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            if (string.IsNullOrEmpty(desktop))
+            {
+                desktop = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+            }
+            var linkPath = Path.Combine(desktop, "PC Ready Kit.lnk");
+            var shellType = Type.GetTypeFromProgID("WScript.Shell");
+            if (shellType == null) { throw new InvalidOperationException("Windows could not create a shortcut."); }
+            var shell = Activator.CreateInstance(shellType);
+            var link = shellType.InvokeMember("CreateShortcut", System.Reflection.BindingFlags.InvokeMethod, null, shell, new object[] { linkPath });
+            var linkType = link.GetType();
+            var flags = System.Reflection.BindingFlags.SetProperty;
+            linkType.InvokeMember("TargetPath", flags, null, link, new object[] { batchPath });
+            linkType.InvokeMember("WorkingDirectory", flags, null, link, new object[] { Path.GetDirectoryName(batchPath) });
+            linkType.InvokeMember("IconLocation", flags, null, link, new object[] { iconPath + ",0" });
+            linkType.InvokeMember("Description", flags, null, link, new object[] { "PC Ready Kit" });
+            linkType.InvokeMember("Save", System.Reflection.BindingFlags.InvokeMethod, null, link, new object[0]);
+            var message = "Desktop shortcut created. The icon file is in the PC Ready Kit folder in Local AppData.";
+            status.SetText(message, message, true);
+        }
+        catch (Exception ex)
+        {
+            var message = "Could not create the desktop shortcut. " + ex.Message;
+            status.SetText(message, message, true);
         }
     }
 
