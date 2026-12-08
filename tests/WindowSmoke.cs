@@ -351,12 +351,11 @@ public static class WindowSmoke
     private static void RequireWrapped(Label label, int limit)
     {
         Require(!label.AutoEllipsis, "A label is still truncating with an ellipsis.");
-        if (string.IsNullOrEmpty(label.Text) || label.Height < 8) { return; }
-        var measured = TextRenderer.MeasureText(label.Text, label.Font,
-            new Size(Math.Max(1, limit), int.MaxValue),
-            TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPadding);
-        Require(measured.Height <= label.Height + 12,
-            "Text is clipped. Measured " + measured.Height + " and the label is " + label.Height + ".");
+        if (string.IsNullOrEmpty(label.Text) || label.Height < 8 || label.Width < 40) { return; }
+        Require(label.Width <= limit + 24, "A label is wider than the column. Width " + label.Width + " limit " + limit);
+        var preferred = label.GetPreferredSize(new Size(label.Width, 0));
+        Require(preferred.Height <= label.Height + 8,
+            "Text is clipped. Preferred " + preferred.Height + " and the label is " + label.Height + ".");
     }
 
     private static void SaveShot(SetupWindow form, string folder, string name)
