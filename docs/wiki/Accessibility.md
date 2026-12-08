@@ -53,7 +53,7 @@ v0.1.0 does not list NVDA in the app picker. It does not install NVDA. You can u
 
 ### Text size
 
-The window font is Segoe UI at 12 points. The log is Consolas at 12 points. The percent label is 16 points, bold. The title stays 20 points, bold. Scaling follows DPI. The client area starts at 960 by 680 pixels. Buttons have a minimum height of 36 pixels and grow with their text.
+The window font is Segoe UI at 16 points. The log is Consolas at 14 points. The percent label matches the body size and is bold. The title is 26 points, bold. The Text size control switches the body text to 16, 20, or 24 points, and the choice is remembered with the app checklist. Scaling follows per-monitor DPI. The window opens on the screen working area. The column stays within about 1200 pixels so a line does not stretch across an ultrawide display. When the window is shorter than the column, the column scrolls. Buttons have a minimum height of 36 pixels and grow with their text.
 
 ### Window name
 

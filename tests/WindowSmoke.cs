@@ -65,7 +65,7 @@ public static class WindowSmoke
             var mode = (ComboBox)Field("mode").GetValue(form);
             var start = (Button)Field("start").GetValue(form);
             Require(start.Text == "&Run", "The first run should be labeled Run.");
-            Require(form.Font.SizeInPoints >= 11.5f, "Main font should be about 12pt.");
+            Require(form.Font.SizeInPoints >= 15.5f, "Main font should be at least 16pt.");
             Field("ranCurrentMode").SetValue(form, true);
             typeof(SetupWindow).GetMethod("RestoreRunControls",
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(form, null);
@@ -150,9 +150,11 @@ public static class WindowSmoke
             if (child is Button || child is ComboBox || child is ProgressTrack)
             {
                 if (child is Button) { buttons++; }
-                if (child.Left < -1 || child.Top < -1 ||
-                    child.Right > parent.ClientSize.Width + 2 ||
-                    child.Bottom > parent.ClientSize.Height + 2)
+                var scrollable = parent as ScrollableControl;
+            var box = scrollable != null && scrollable.AutoScroll ? scrollable.DisplayRectangle : parent.ClientRectangle;
+            if (child.Left < box.Left - 1 || child.Top < box.Top - 1 ||
+                    child.Right > box.Right + 2 ||
+                    child.Bottom > box.Bottom + 2)
                 {
                     throw new InvalidOperationException(
                         "Clipped control '" + child.Text + "' at " + child.Bounds +
@@ -238,9 +240,13 @@ public static class WindowSmoke
         {
             Application.DoEvents();
             ((System.Windows.Forms.Timer)Field("timer").GetValue(form)).Stop();
+            typeof(SetupWindow).GetMethod("PlaceContent",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(form, null);
+            Application.DoEvents();
             var seen = 0;
             RequireOnScreen(form, ref seen);
             Require(seen >= 8, "Expected the main buttons to be laid out on screen.");
+            CaptureLayouts(form);
         }
         finally
         {
@@ -253,6 +259,115 @@ public static class WindowSmoke
         typeof(SetupWindow).GetMethod("OnTimer",
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(form, null);
         Require(Field("worker").GetValue(form) == null, "A closed worker must not crash the timer.");
+    }
+
+    private static void CaptureLayouts(SetupWindow form)
+    {
+        var mode = (ComboBox)Field("mode").GetValue(form);
+        var host = (Panel)Field("scrollHost").GetValue(form);
+        var content = (Control)Field("content").GetValue(form);
+        var picker = (Control)Field("appPicker").GetValue(form);
+        var list = (CheckedListBox)Field("appList").GetValue(form);
+        var specs = (Label)Field("pcSpecs").GetValue(form);
+        var detail = (Label)Field("modeDetail").GetValue(form);
+        var temps = (Label)Field("temperatures").GetValue(form);
+        var place = typeof(SetupWindow).GetMethod("PlaceContent",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        mode.SelectedItem = "Choose apps";
+        specs.Text =
+            "PC  Sample desktop\nBoard  Sample B650\nCPU  AMD Ryzen 7 7800X3D\nGPU  AMD Radeon RX 9070 XT\nRAM  31.2 GB reported by Windows.\nConfigured at 4800.\nThe module reports 5600.\n\nOne memory module is installed. Dual-channel mode needs two matching modules.\nThis memory is running slower than the part number. It is rated 5600 and running at 4800.\nEXPO or XMP may be off in BIOS.";
+        Require(specs.Text.IndexOf("\nRAM  ", StringComparison.Ordinal) >= 0, "RAM should be its own line.");
+        Require(specs.Text.IndexOf("\n\nOne memory", StringComparison.Ordinal) >= 0, "Memory tips should sit under the hardware summary.");
+        for (var i = 0; i < list.Items.Count; i++)
+        {
+            var item = list.Items[i] as string;
+            Require(item == null || item.IndexOf("Optional: Optional", StringComparison.Ordinal) < 0,
+                "Speccy should not repeat Optional. " + item);
+        }
+        form.WindowState = FormWindowState.Normal;
+        place.Invoke(form, null);
+        Application.DoEvents();
+        AssertLayout(form, host, content, picker, list, specs, detail, temps);
+        var folder = Environment.GetEnvironmentVariable("PC_READY_LAYOUT_DIR");
+        if (!string.IsNullOrEmpty(folder)) { Directory.CreateDirectory(folder); }
+        var work = Screen.FromControl(form).WorkingArea;
+        var sizes = new[] { new Size(950, 720), new Size(1024, 768), new Size(1920, 1080), new Size(3440, 1440) };
+        var narrow = false;
+        var wide = false;
+        SaveShot(form, folder, "opening-" + form.ClientSize.Width + "x" + form.ClientSize.Height);
+        if (form.ClientSize.Width <= 1100) { narrow = true; }
+        if (form.ClientSize.Width >= 1600) { wide = true; }
+        foreach (var size in sizes)
+        {
+            form.WindowState = FormWindowState.Normal;
+            form.ClientSize = size;
+            Application.DoEvents();
+            place.Invoke(form, null);
+            Application.DoEvents();
+            var stuck = Math.Abs(form.ClientSize.Width - size.Width) <= 80 && Math.Abs(form.ClientSize.Height - size.Height) <= 120;
+            if (!stuck) { continue; }
+            AssertLayout(form, host, content, picker, list, specs, detail, temps);
+            SaveShot(form, folder, form.ClientSize.Width + "x" + form.ClientSize.Height);
+            if (form.ClientSize.Width <= 1100) { narrow = true; }
+            if (form.ClientSize.Width >= 1600) { wide = true; }
+        }
+        Require(narrow, "Expected a layout check at about 1024x768. Working area " + work.Width + "x" + work.Height);
+        if (work.Width >= 1800) { Require(wide, "Expected a layout check at about 1920x1080."); }
+        var textSize = (ComboBox)Field("textSize").GetValue(form);
+        textSize.SelectedIndex = 2;
+        Application.DoEvents();
+        place.Invoke(form, null);
+        Require(form.Font.SizeInPoints >= 23.5f, "Text 24 should change the window font.");
+        AssertLayout(form, host, content, picker, list, specs, detail, temps);
+        SaveShot(form, folder, "text-24");
+        textSize.SelectedIndex = 0;
+        var toggle = typeof(SetupWindow).GetMethod("ToggleContrast",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        toggle.Invoke(form, null);
+        SaveShot(form, folder, "high-contrast");
+        toggle.Invoke(form, null);
+    }
+
+    private static void AssertLayout(SetupWindow form, Panel host, Control content, Control picker,
+        CheckedListBox list, Label specs, Label detail, Label temps)
+    {
+        Require(form.Font.SizeInPoints >= 15.5f, "Body text should stay at least 16pt.");
+        Require(host.AutoScroll, "The window should scroll when the screen is shorter than the content.");
+        Require(content.Width <= 1200, "Content should stay within 1200 pixels. Width " + content.Width);
+        Require(content.Width <= host.ClientSize.Width, "Content should fit the window width.");
+        Require(picker.Visible, "Choose apps should keep the checklist visible.");
+        Require(list.Items.Count >= 10, "The checklist should list the apps.");
+        Require(picker.Height <= 330 && list.Height <= 250, "The checklist should stay near its content height.");
+        Require(picker.Top >= 0 && picker.Bottom <= content.Height + 8,
+            "The checklist should sit in the scrolling column. Bottom " + picker.Bottom + " column " + content.Height);
+        Require(host.AutoScrollMinSize.Height + 4 >= content.Bottom,
+            "The window scroll range should include the checklist.");
+        var limit = Math.Max(200, content.Width - 48);
+        RequireWrapped(specs, limit);
+        RequireWrapped(detail, limit);
+        RequireWrapped(temps, limit);
+    }
+
+    private static void RequireWrapped(Label label, int limit)
+    {
+        Require(!label.AutoEllipsis, "A label is still truncating with an ellipsis.");
+        if (string.IsNullOrEmpty(label.Text) || label.Height < 8 || label.Width < 40) { return; }
+        Require(label.Width <= limit + 24, "A label is wider than the column. Width " + label.Width + " limit " + limit);
+        var preferred = label.GetPreferredSize(new Size(label.Width, 0));
+        Require(preferred.Height <= label.Height + 8,
+            "Text is clipped. Preferred " + preferred.Height + " and the label is " + label.Height + ".");
+    }
+
+    private static void SaveShot(SetupWindow form, string folder, string name)
+    {
+        if (string.IsNullOrEmpty(folder)) { return; }
+        var width = Math.Max(1, form.ClientSize.Width);
+        var height = Math.Max(1, form.ClientSize.Height);
+        using (var image = new Bitmap(width, height))
+        {
+            form.DrawToBitmap(image, new Rectangle(0, 0, width, height));
+            image.Save(Path.Combine(folder, name + ".png"), System.Drawing.Imaging.ImageFormat.Png);
+        }
     }
 
     private static void CheckFailedStart(string batch)

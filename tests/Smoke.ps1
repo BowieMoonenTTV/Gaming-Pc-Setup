@@ -14,6 +14,9 @@ $refs = 'System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Form
     (Join-Path ([Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()) 'Accessibility.dll')
 Add-Type -ReferencedAssemblies $refs -TypeDefinition ($source + $testSource)
 $powershell = Join-Path $PSHOME 'powershell.exe'
+$layout = if ($env:RUNNER_TEMP) { Join-Path $env:RUNNER_TEMP 'layout-shots' } else { Join-Path $env:TEMP 'pc-ready-layout-shots' }
+New-Item -ItemType Directory -Force -Path $layout | Out-Null
+$env:PC_READY_LAYOUT_DIR = $layout
 [WindowSmoke]::Check($batch,$powershell,'')
 
 $selection = [Collections.Generic.Dictionary[string,string]]::new()
