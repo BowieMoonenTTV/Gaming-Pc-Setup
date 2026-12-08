@@ -8,6 +8,21 @@ $engine, $guiAndSource = $withoutHeader -split '(?m)^:SETUP_GUI\r?$',2
 $gui, $source = $guiAndSource -split '(?m)^:WINDOW_SOURCE\r?$',2
 foreach ($script in @($engine,$gui)) { [void][scriptblock]::Create($script) }
 
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class DpiStart {
+    [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+    [DllImport("shcore.dll")] static extern int SetProcessDpiAwareness(int awareness);
+    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    public static void Enable() {
+        try { if (SetProcessDpiAwarenessContext(new IntPtr(-4))) return; } catch (Exception) {}
+        try { if (SetProcessDpiAwareness(2) == 0) return; } catch (Exception) {}
+        try { SetProcessDPIAware(); } catch (Exception) {}
+    }
+}
+'@
+[DpiStart]::Enable()
 Add-Type -AssemblyName System.Windows.Forms,System.Drawing
 $testSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'WindowSmoke.cs') -Raw
 $refs = 'System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll',

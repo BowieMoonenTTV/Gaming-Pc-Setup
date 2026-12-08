@@ -110,10 +110,17 @@ public sealed class SetupWindow : Form
     private readonly ComboBox textSize = new ComboBox();
     private readonly Label titleLabel = new Label();
     private Panel scrollHost;
+    private Panel leftHost;
+    private Panel rightHost;
+    private TableLayoutPanel columns;
     private TableLayoutPanel content;
+    private TableLayoutPanel pickerLayout;
     private int appRowIndex;
     private float bodySize = 16F;
     private bool placing;
+    private bool applyingFont;
+    private bool pickerWanted;
+    private Size forcedSize;
     private readonly CheckBox protectBox = new CheckBox();
     private readonly List<string> pickerIds = new List<string>();
     private readonly List<string> pickerGroups = new List<string>();
@@ -135,9 +142,23 @@ public sealed class SetupWindow : Form
     [DllImport("user32.dll")]
     private static extern bool SetProcessDpiAwarenessContext(IntPtr dpiContext);
 
+    [DllImport("shcore.dll")]
+    private static extern int SetProcessDpiAwareness(int awareness);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetProcessDPIAware();
+
+    internal static void EnableDpiAwareness()
+    {
+        // powershell.exe has no PerMonitorV2 manifest. This has to run before WinForms creates a window.
+        try { if (SetProcessDpiAwarenessContext(new IntPtr(-4))) { return; } } catch (Exception) { }
+        try { if (SetProcessDpiAwareness(2) == 0) { return; } } catch (Exception) { }
+        try { SetProcessDPIAware(); } catch (Exception) { }
+    }
+
     public static void Run(string batchPath, string powershellPath, string bundleDigest)
     {
-        try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch (Exception) { }
+        EnableDpiAwareness();
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
@@ -166,16 +187,30 @@ public sealed class SetupWindow : Form
         MinimumSize = new Size(880, 640);
         ForeColor = ink;
         BackColor = background;
-        scrollHost = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Tag = "plain" };
+        scrollHost = new Panel { Dock = DockStyle.Fill, AutoScroll = false, Tag = "plain" };
         Controls.Add(scrollHost);
+        columns = new TableLayoutPanel {
+            Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Tag = "plain", Margin = Padding.Empty
+        };
+        columns.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        columns.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 0F));
+        columns.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+        leftHost = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Tag = "plain", Margin = Padding.Empty };
+        rightHost = new Panel {
+            Dock = DockStyle.Fill, Visible = false, AutoScroll = false, Tag = "plain",
+            Margin = Padding.Empty, Padding = new Padding(8, 8, 12, 12)
+        };
+        columns.Controls.Add(leftHost, 0, 0);
+        columns.Controls.Add(rightHost, 1, 0);
+        scrollHost.Controls.Add(columns);
         content = new TableLayoutPanel {
             AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            ColumnCount = 1, RowCount = 9, Tag = "plain", Margin = Padding.Empty
+            ColumnCount = 1, RowCount = 10, Tag = "plain", Margin = Padding.Empty, Dock = DockStyle.Top
         };
         content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-        for (var row = 0; row < 9; row++) { content.RowStyles.Add(new RowStyle(SizeType.AutoSize)); }
-        appRowIndex = 4;
-        scrollHost.Controls.Add(content);
+        for (var row = 0; row < 10; row++) { content.RowStyles.Add(new RowStyle(SizeType.AutoSize)); }
+        appRowIndex = 5;
+        leftHost.Controls.Add(content);
         scrollHost.Resize += delegate { PlaceContent(); };
 
         var header = new TableLayoutPanel {
@@ -256,16 +291,26 @@ public sealed class SetupWindow : Form
         actionRow.Controls.Add(AddButton(contrast, "Hi&gh contrast", "High contrast",
             "Switches this window to high contrast black, white and yellow.", ToggleContrast));
         contrast.TabIndex = 6;
+        content.Controls.Add(actionRow, 0, 2);
         textSize.DropDownStyle = ComboBoxStyle.DropDownList;
         textSize.AccessibleName = "Text size";
-        textSize.AccessibleDescription = "Makes the window text larger. Standard is 16 point.";
+        textSize.AccessibleDescription = "Makes the window text larger. Standard is 16 point. The size follows the monitor DPI.";
         textSize.TabIndex = 7;
         textSize.Width = 180;
-        textSize.Margin = new Padding(0, 6, 8, 0);
+        textSize.Margin = new Padding(0, 4, 8, 0);
         textSize.Items.AddRange(new object[] { "Text 16", "Text 20", "Text 24" });
         textSize.SelectedIndex = 0;
-        actionRow.Controls.Add(textSize);
-        content.Controls.Add(actionRow, 0, 2);
+        var sizeRow = new FlowLayoutPanel {
+            AutoSize = true, WrapContents = false, Margin = new Padding(12, 2, 12, 0),
+            Padding = Padding.Empty, Dock = DockStyle.Top
+        };
+        var sizeLabel = new Label {
+            Text = "Text &size", AutoSize = true, Margin = new Padding(0, 8, 8, 0),
+            UseMnemonic = true, AccessibleName = "Text size"
+        };
+        sizeRow.Controls.Add(sizeLabel);
+        sizeRow.Controls.Add(textSize);
+        content.Controls.Add(sizeRow, 0, 3);
         modeDetail.AutoSize = true;
         modeDetail.AutoEllipsis = false;
         modeDetail.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
@@ -273,12 +318,12 @@ public sealed class SetupWindow : Form
         modeDetail.Tag = "muted";
         modeDetail.MaximumSize = new Size(1160, 0);
         modeDetail.AccessibleDescription = "What the selected run mode does.";
-        content.Controls.Add(modeDetail, 0, 3);
+        content.Controls.Add(modeDetail, 0, 4);
 
         BuildAppPicker();
         appPicker.Margin = new Padding(12, 4, 12, 4);
         appPicker.Visible = false;
-        content.Controls.Add(appPicker, 0, 4);
+        content.Controls.Add(appPicker, 0, 5);
 
         protectBox.Text = "Turn on System Protection for C: if it is off";
         protectBox.AutoSize = true;
@@ -286,7 +331,7 @@ public sealed class SetupWindow : Form
         protectBox.AccessibleName = "Turn on System Protection for drive C if it is off";
         protectBox.AccessibleDescription = "Unchecked. When checked, a setup that changes this PC may turn System Protection on for drive C before creating a restore point.";
         protectBox.TabIndex = 17;
-        content.Controls.Add(protectBox, 0, 5);
+        content.Controls.Add(protectBox, 0, 6);
 
         var progressCard = new TableLayoutPanel {
             AutoSize = true, ColumnCount = 2, RowCount = 3,
@@ -323,7 +368,7 @@ public sealed class SetupWindow : Form
         progressCard.SetColumnSpan(track, 2);
         progressCard.Controls.Add(status, 0, 2);
         progressCard.SetColumnSpan(status, 2);
-        content.Controls.Add(progressCard, 0, 6);
+        content.Controls.Add(progressCard, 0, 7);
 
         var buttons = new FlowLayoutPanel {
             AutoSize = true, WrapContents = true, AutoScroll = false,
@@ -351,7 +396,7 @@ public sealed class SetupWindow : Form
             "Opens " + GrokBotDownload + " in the browser. Setup does not install Grok Bot.", OpenGrokBot);
         grok.TabIndex = 14;
         buttons.Controls.AddRange(new Control[] { start, report, review, undo, updates, controllers, grok });
-        content.Controls.Add(buttons, 0, 7);
+        content.Controls.Add(buttons, 0, 8);
 
         log.Height = 180;
         log.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
@@ -366,7 +411,7 @@ public sealed class SetupWindow : Form
         log.AccessibleDescription = "Setup output. Move here to read lines written during a run.";
         log.TabIndex = 18;
         log.TabStop = true;
-        content.Controls.Add(log, 0, 8);
+        content.Controls.Add(log, 0, 9);
 
         mode.SelectedIndexChanged += delegate {
             if (mode.SelectedIndex < 0) { return; }
@@ -383,6 +428,7 @@ public sealed class SetupWindow : Form
         timer.Interval = 150;
         timer.Tick += delegate { OnTimer(); };
         Shown += delegate {
+            ApplyTextSize();
             if (liveDashboard) { BeginOverview(); }
             if (!IsDisposed) { timer.Start(); }
         };
@@ -398,18 +444,52 @@ public sealed class SetupWindow : Form
         SystemEvents.UserPreferenceChanged += SystemPreferenceChanged;
         log.Text = "Choose a run mode and click Run.";
         ShowProgress(0, "Waiting to start", "");
-        ApplyTextSize();
         ResumeLayout(true);
         ApplyTheme();
         var screen = Screen.PrimaryScreen;
         if (screen != null) { Bounds = screen.WorkingArea; }
         else { ClientSize = new Size(1024, 768); }
+        ApplyTextSize();
+    }
+
+    internal void UseLayoutSize(int width, int height)
+    {
+        forcedSize = new Size(Math.Max(1, width), Math.Max(1, height));
         PlaceContent();
+    }
+
+    internal void UseWindowSize()
+    {
+        forcedSize = Size.Empty;
+        if (scrollHost != null) { scrollHost.Dock = DockStyle.Fill; }
+        PlaceContent();
+    }
+
+    private int CurrentDpi()
+    {
+        try
+        {
+            var dpi = DeviceDpi;
+            if (dpi >= 96) { return dpi; }
+        }
+        catch (Exception) { }
+        return 96;
+    }
+
+    private float ScaledPoints(float points)
+    {
+        return points * CurrentDpi() / 96F;
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        ApplyTextSize();
     }
 
     private void PlaceContent()
     {
-        if (placing || content == null || scrollHost == null) { return; }
+        if (placing || content == null || scrollHost == null || columns == null) { return; }
         placing = true;
         try { PlaceContentCore(); }
         finally { placing = false; }
@@ -417,19 +497,94 @@ public sealed class SetupWindow : Form
 
     private void PlaceContentCore()
     {
-        var width = Math.Max(320, Math.Min(1200, scrollHost.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 8));
-        content.MinimumSize = new Size(width, 0);
-        content.MaximumSize = new Size(width, 0);
-        content.Width = width;
-        content.Left = Math.Max(0, (scrollHost.ClientSize.Width - width) / 2);
-        var textWidth = Math.Max(200, width - 48);
+        var width = forcedSize.Width > 0 ? forcedSize.Width : Math.Max(1, scrollHost.ClientSize.Width);
+        var height = forcedSize.Height > 0 ? forcedSize.Height : Math.Max(1, scrollHost.ClientSize.Height);
+        if (forcedSize.Width > 0)
+        {
+            scrollHost.Dock = DockStyle.None;
+            scrollHost.Location = Point.Empty;
+            scrollHost.Size = forcedSize;
+            width = scrollHost.ClientSize.Width > 0 ? scrollHost.ClientSize.Width : forcedSize.Width;
+            height = scrollHost.ClientSize.Height > 0 ? scrollHost.ClientSize.Height : forcedSize.Height;
+        }
+        var wide = width >= 1600 && pickerWanted;
+        var leftPx = wide ? (int)Math.Round(width * 0.45) : width;
+        if (wide)
+        {
+            rightHost.Visible = true;
+            if (appPicker.Parent != rightHost) { appPicker.Parent = rightHost; }
+            appPicker.Visible = true;
+            columns.ColumnStyles[0].SizeType = SizeType.Absolute;
+            columns.ColumnStyles[0].Width = leftPx;
+            columns.ColumnStyles[1].SizeType = SizeType.Absolute;
+            columns.ColumnStyles[1].Width = Math.Max(0, width - leftPx);
+            if (appRowIndex >= 0 && appRowIndex < content.RowStyles.Count)
+            {
+                content.RowStyles[appRowIndex].SizeType = SizeType.Absolute;
+                content.RowStyles[appRowIndex].Height = 0F;
+            }
+        }
+        else
+        {
+            rightHost.Visible = false;
+            if (appPicker.Parent != content) { content.Controls.Add(appPicker, 0, appRowIndex); }
+            appPicker.Visible = pickerWanted;
+            columns.ColumnStyles[0].SizeType = SizeType.Absolute;
+            columns.ColumnStyles[0].Width = width;
+            columns.ColumnStyles[1].SizeType = SizeType.Absolute;
+            columns.ColumnStyles[1].Width = 0F;
+            if (appRowIndex >= 0 && appRowIndex < content.RowStyles.Count)
+            {
+                content.RowStyles[appRowIndex].SizeType = pickerWanted ? SizeType.AutoSize : SizeType.Absolute;
+                content.RowStyles[appRowIndex].Height = 0F;
+            }
+        }
+        columns.PerformLayout();
+        var leftWidth = leftHost.ClientSize.Width;
+        if (leftWidth < 80) { leftWidth = wide ? Math.Max(480, (int)(width * 0.45) - 8) : Math.Max(320, width - 8); }
+        content.MinimumSize = new Size(leftWidth, 0);
+        content.MaximumSize = new Size(leftWidth, 0);
+        content.Width = leftWidth;
+        var textWidth = Math.Max(200, leftWidth - 36);
         pcSpecs.MaximumSize = new Size(textWidth, 0);
-        modeDetail.MaximumSize = new Size(Math.Max(200, width - 36), 0);
+        modeDetail.MaximumSize = new Size(textWidth, 0);
         status.MaximumSize = new Size(textWidth, 0);
-        temperatures.MaximumSize = new Size(Math.Max(160, width - 80), 0);
-        ResizeAppList();
+        temperatures.MaximumSize = new Size(Math.Max(160, textWidth - 40), 0);
+        var header = content.GetControlFromPosition(0, 0);
+        if (header != null)
+        {
+            foreach (Control child in header.Controls) { child.MaximumSize = new Size(textWidth, 0); }
+        }
+        ResizeAppList(wide, width, height);
         content.PerformLayout();
-        scrollHost.AutoScrollMinSize = new Size(0, content.Bottom + 12);
+        FitFlows(scrollHost);
+        content.PerformLayout();
+        leftHost.AutoScroll = true;
+        leftHost.AutoScrollMinSize = new Size(0, content.Bottom + 12);
+        scrollHost.PerformLayout();
+        rightHost.BackColor = background;
+        leftHost.BackColor = background;
+        scrollHost.BackColor = background;
+    }
+
+    private void FitFlows(Control parent)
+    {
+        foreach (Control child in parent.Controls)
+        {
+            var flow = child as FlowLayoutPanel;
+            if (flow != null && flow.Visible)
+            {
+                var bottom = flow.Padding.Vertical;
+                foreach (Control item in flow.Controls)
+                {
+                    if (!item.Visible) { continue; }
+                    var edge = item.Bottom + item.Margin.Bottom;
+                    if (edge > bottom) { bottom = edge; }
+                }
+                if (bottom > flow.Height) { flow.MinimumSize = new Size(0, bottom); }
+            }
+            if (child.HasChildren) { FitFlows(child); }
+        }
     }
 
     private Label WrapLabel(string text, string tag)
@@ -442,18 +597,27 @@ public sealed class SetupWindow : Form
 
     private void ApplyTextSize()
     {
-        var selected = textSize.SelectedItem as string;
-        var size = 16F;
-        if (selected == "Text 20") { size = 20F; }
-        else if (selected == "Text 24") { size = 24F; }
-        bodySize = size;
-        Font = new Font("Segoe UI", size);
-        titleLabel.Font = new Font(Font.FontFamily, size + 10F, FontStyle.Bold);
-        percent.Font = new Font(Font.FontFamily, size, FontStyle.Bold);
-        log.Font = new Font("Consolas", Math.Max(12F, size - 2F));
-        ResizeAppList();
-        PlaceContent();
-        SaveAppSelection();
+        if (applyingFont) { return; }
+        applyingFont = true;
+        try
+        {
+            var selected = textSize.SelectedItem as string;
+            var size = 16F;
+            if (selected == "Text 20") { size = 20F; }
+            else if (selected == "Text 24") { size = 24F; }
+            bodySize = size;
+            var dpi = CurrentDpi();
+            var scaled = ScaledPoints(size);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            AutoScaleDimensions = new SizeF(dpi, dpi);
+            Font = new Font("Segoe UI", scaled);
+            titleLabel.Font = new Font(Font.FontFamily, ScaledPoints(size + 10F), FontStyle.Bold);
+            percent.Font = new Font(Font.FontFamily, scaled, FontStyle.Bold);
+            log.Font = new Font("Consolas", Math.Max(ScaledPoints(12F), ScaledPoints(size - 2F)));
+            PlaceContent();
+            SaveAppSelection();
+        }
+        finally { applyingFont = false; }
     }
 
     protected override void Dispose(bool disposing)
@@ -716,12 +880,12 @@ public sealed class SetupWindow : Form
             new[] { "Optional", "NVDA", "NVAccess.NVDA" }
         };
         appPicker.BackColor = card;
-        appPicker.AutoScroll = true;
-        appPicker.MaximumSize = new Size(1160, 320);
-        appPicker.Padding = new Padding(8);
-        appList.Dock = DockStyle.None;
+        appPicker.AutoScroll = false;
+        appPicker.Padding = new Padding(4);
+        appList.Dock = DockStyle.Fill;
         appList.CheckOnClick = true;
-        appList.IntegralHeight = false;
+        appList.IntegralHeight = true;
+        appList.HorizontalScrollbar = false;
         appList.BackColor = card;
         appList.ForeColor = ink;
         appList.AccessibleName = "Choose apps";
@@ -742,7 +906,9 @@ public sealed class SetupWindow : Form
         appGroup.Width = 180;
         foreach (var name in seen) { appGroup.Items.Add(name); }
         if (appGroup.Items.Count > 0) { appGroup.SelectedIndex = 0; }
-        var tools = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = Padding.Empty };
+        var tools = new FlowLayoutPanel {
+            AutoSize = true, WrapContents = true, Margin = Padding.Empty, Dock = DockStyle.Top
+        };
         var selectLabel = new Label {
             Text = "Select all in", AutoSize = true, Margin = new Padding(0, 10, 6, 0),
             AccessibleName = "Select all in"
@@ -759,12 +925,20 @@ public sealed class SetupWindow : Form
         tools.Controls.Add(clear);
         var help = new Label {
             Text = "Choose apps. Nothing is checked until you check it.",
-            AutoSize = true, AutoEllipsis = false, MaximumSize = new Size(1100, 0), ForeColor = muted, Tag = "muted"
+            AutoSize = true, AutoEllipsis = false, Dock = DockStyle.Top,
+            MaximumSize = new Size(1600, 0), ForeColor = muted, Tag = "muted"
         };
-        appPicker.Controls.Add(help);
-        appPicker.Controls.Add(tools);
-        appPicker.Controls.Add(appList);
-        ResizeAppList();
+        pickerLayout = new TableLayoutPanel {
+            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = Padding.Empty, Tag = "card"
+        };
+        pickerLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        pickerLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        pickerLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        pickerLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+        pickerLayout.Controls.Add(tools, 0, 0);
+        pickerLayout.Controls.Add(help, 0, 1);
+        pickerLayout.Controls.Add(appList, 0, 2);
+        appPicker.Controls.Add(pickerLayout);
         LoadAppSelection();
         textSize.SelectedIndexChanged += delegate { ApplyTextSize(); };
         appList.ItemCheck += delegate {
@@ -772,37 +946,61 @@ public sealed class SetupWindow : Form
         };
     }
 
-    private void ResizeAppList()
+    private int ItemHeight()
     {
-        if (appList.Items.Count == 0 || appPicker.Controls.Count < 3) { return; }
-        var width = Math.Max(280, appPicker.Width - appPicker.Padding.Horizontal);
-        if (content != null && content.Width > 80) { width = Math.Max(280, content.Width - 48); }
-        var help = appPicker.Controls[0];
-        var tools = appPicker.Controls[1];
-        help.MaximumSize = new Size(width, 0);
-        help.Location = new Point(8, 8);
-        help.PerformLayout();
-        tools.MaximumSize = new Size(width, 0);
-        tools.Width = width;
-        tools.PerformLayout();
-        tools.Location = new Point(8, help.Bottom + 6);
-        var row = Font.Height + 10;
-        var full = Math.Max(row * 4, appList.Items.Count * row + 8);
-        appList.IntegralHeight = false;
-        appList.Location = new Point(8, tools.Bottom + 6);
-        appList.Size = new Size(width, Math.Min(240, full));
-        var wanted = appList.Bottom + 12;
-        appPicker.Size = new Size(width + 16, Math.Min(320, wanted));
+        if (appList.IsHandleCreated && appList.Items.Count > 0)
+        {
+            try { return Math.Max(1, appList.GetItemHeight(0)); }
+            catch (Exception) { }
+        }
+        return Math.Max(1, Font.Height + 6);
+    }
+
+    private void ResizeAppList(bool wide, int hostWidth, int hostHeight)
+    {
+        if (pickerLayout == null || appList.Items.Count == 0) { return; }
+        var row = ItemHeight();
+        var full = row * appList.Items.Count + 4;
+        appPicker.MinimumSize = new Size(0, Math.Min(hostHeight > 0 ? hostHeight - 8 : full + 80, full + 80));
+        appList.IntegralHeight = true;
+        appList.HorizontalScrollbar = false;
+        var help = pickerLayout.GetControlFromPosition(0, 1);
+        if (help != null) { help.MaximumSize = new Size(Math.Max(200, hostWidth / 2), 0); }
+        if (wide)
+        {
+            appPicker.Dock = DockStyle.Fill;
+            appPicker.AutoSize = false;
+            appPicker.Margin = Padding.Empty;
+            pickerLayout.Dock = DockStyle.Fill;
+            pickerLayout.AutoSize = false;
+            appList.Dock = DockStyle.Fill;
+            pickerLayout.RowStyles[2].SizeType = SizeType.Percent;
+            pickerLayout.RowStyles[2].Height = 100F;
+            appList.MinimumSize = new Size(0, full);
+            rightHost.PerformLayout();
+        }
+        else
+        {
+            appPicker.Dock = DockStyle.None;
+            appPicker.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            appPicker.AutoSize = true;
+            appPicker.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            appPicker.Margin = new Padding(12, 4, 12, 4);
+            pickerLayout.Dock = DockStyle.Top;
+            pickerLayout.AutoSize = true;
+            pickerLayout.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            appList.Dock = DockStyle.Top;
+            appList.Height = full;
+            appList.MinimumSize = new Size(0, full);
+            pickerLayout.RowStyles[2].SizeType = SizeType.Absolute;
+            pickerLayout.RowStyles[2].Height = full;
+        }
     }
 
     private void ShowAppPicker(bool show)
     {
+        pickerWanted = show;
         appPicker.Visible = show;
-        appPicker.Margin = show ? new Padding(12, 4, 12, 4) : Padding.Empty;
-        if (content == null || appRowIndex < 0 || appRowIndex >= content.RowStyles.Count) { return; }
-        content.RowStyles[appRowIndex].SizeType = show ? SizeType.AutoSize : SizeType.Absolute;
-        content.RowStyles[appRowIndex].Height = 0;
-        if (show) { ResizeAppList(); }
         PlaceContent();
     }
 
