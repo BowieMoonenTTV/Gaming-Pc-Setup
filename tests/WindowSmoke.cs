@@ -74,8 +74,12 @@ public static class WindowSmoke
             Require(start.Text == "&Run", "The newly selected mode should be labeled Run.");
             Require(mode.AccessibleDescription != null && mode.AccessibleDescription.IndexOf("checked", StringComparison.OrdinalIgnoreCase) >= 0,
                 "Choose apps should say only checked apps are installed.");
+            Field("liveDashboard").SetValue(form, false);
+            form.Show();
+            ((System.Windows.Forms.Timer)Field("timer").GetValue(form)).Stop();
             var picker = (Control)Field("appPicker").GetValue(form);
             Require(picker.Visible, "Choose apps should show the checklist.");
+            form.Hide();
             var list = (CheckedListBox)Field("appList").GetValue(form);
             Require(list.Items.Count >= 10, "The checklist should list the app groups.");
             Require(!string.IsNullOrEmpty(list.AccessibleName), "The checklist needs an accessible name.");
