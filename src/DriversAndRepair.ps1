@@ -114,12 +114,13 @@ function Save-DeviceOverview {
     $moduleSpeeds = @($modules | ForEach-Object { $_.Speed } | Where-Object { $_ -gt 0 } | Sort-Object -Unique)
     $configured = if ($clocks.Count) { 'Configured ' + ($clocks -join ' / ') } else { 'Configured speed unavailable' }
     $reported = if ($moduleSpeeds.Count) { 'module-reported ' + ($moduleSpeeds -join ' / ') } else { 'module speed unavailable' }
-    Set-Content -LiteralPath (Join-Path $folder 'overview.txt') -Encoding UTF8 -Value @(
+    $memoryNotes = @(Get-MemoryNotes $modules)
+    Set-Content -LiteralPath (Join-Path $folder 'overview.txt') -Encoding UTF8 -Value (@(
         "PC  $($pc.Manufacturer) $($pc.Model)   |   Board  $board"
         "CPU  $cpu"
         "GPU  $gpu"
         ('RAM  {0:N1} GB reported by Windows   |   {1}   |   {2}' -f ($pc.TotalPhysicalMemory/1GB),$configured,$reported)
-    )
+    ) + $memoryNotes)
 }
 
 function Restore-RegistryBackup {

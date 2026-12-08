@@ -27,12 +27,12 @@ App installation uses [WinGet in Windows App Installer](https://learn.microsoft.
 | Mode | What it does |
 | --- | --- |
 | **Hardware scan only** | Lists Windows-reported CPU, GPU, motherboard, RAM, peripherals, controllers and installed drivers. It does not change the PC. |
-| **Choose apps** | Installs the apps you check. Nothing starts checked. Choices include Steam, Epic Games Launcher, Discord, Minecraft Launcher, Prism Launcher, Vortex, OBS Studio, Firefox, Spotify, LibreOffice, Notepad++, VLC, 7-Zip, HWiNFO, Speccy, Bitwarden, Tailscale and NVDA. The official Minecraft Launcher uses the Microsoft Store. NVDA is never installed unless you check it. |
+| **Choose apps** | Shows a checklist. Run installs only the apps you check. Nothing starts checked. If none are checked, app install is skipped. Speccy is an optional Piriform download, not part of Full PC setup. |
 | **Driver review** | Looks for matching drivers offered by Windows Update and lets you review the results before installing. Installing the drivers you select tries to create a restore point first. |
 | **Repair Windows** | Runs DISM with local repair sources, then runs System File Checker. |
 | **Privacy and debloat** | Applies Windows privacy settings and selected Windows tweaks, then removes eligible optional Windows apps. **Undo settings** restores registry values from the most recent backup. Reinstall removed apps through the Microsoft Store. |
 | **VLC, 7-Zip and HWiNFO** | Installs or updates those utilities. **Hardware scan + VLC** scans first and installs VLC. |
-| **Full PC setup** | Runs a hardware inventory and Defender quick scan, checks Windows Update, applies privacy settings, removes eligible optional Windows apps and installs the gaming and utility bundle, including Speccy. Bitwarden, Tailscale and NVDA are not part of this bundle. |
+| **Full PC setup** | Runs a hardware inventory and Defender quick scan, checks Windows Update, applies privacy settings, removes eligible optional Windows apps and installs the gaming and utility bundle. Speccy, Bitwarden, Tailscale and NVDA are not part of this bundle. |
 
 Before Full PC setup, Privacy and debloat, app installs, HWiNFO install, repair and driver installs, PC Ready Kit tries to create a System Restore point. If System Protection is off, or Windows has already created a restore point in about the last 24 hours, PC Ready Kit writes that in the report and continues. It does not turn System Protection on, and it does not change how often Windows allows a new point.
 

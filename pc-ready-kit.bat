@@ -119,6 +119,7 @@ Set-Content -LiteralPath $report -Value @(
     'Gaming PC setup and repair for Windows'
 ) -Encoding UTF8
 $issues = [Collections.Generic.List[string]]::new()
+$notes = [Collections.Generic.List[string]]::new()
 
 function Report($value) {
     $value | Out-String -Width 220 | Add-Content -LiteralPath $report
@@ -128,6 +129,11 @@ function Record-Issue([string]$message) {
     $issues.Add($message)
     Write-Warning $message
     Report "Needs attention - $message"
+}
+
+function Add-Note([string]$message) {
+    $notes.Add($message)
+    Report "Note - $message"
 }
 
 $optionalApps = @(
@@ -169,6 +175,130 @@ function Invoke-InventoryChecks($checks) {
     }
 }
 
+function Get-PartRatedSpeed([string]$PartNumber) {
+    if ([string]::IsNullOrWhiteSpace($PartNumber)) { return $null }
+    $text = $PartNumber.Trim()
+    $found = New-Object System.Collections.Generic.List[int]
+    foreach ($match in [regex]::Matches($text, '[A-Za-z](2[4-9]\d{2}|[3-8]\d{3})(?!\d)')) {
+        $speed = [int]$match.Groups[1].Value
+        if ($speed % 100 -eq 0) { $found.Add($speed) }
+    }
+    foreach ($match in [regex]::Matches($text, '-(2[4-9]\d{2}|[3-8]\d{3})[A-Za-z]')) {
+        $speed = [int]$match.Groups[1].Value
+        if ($speed % 100 -eq 0) { $found.Add($speed) }
+    }
+    $unique = @($found | Sort-Object -Unique)
+    if ($unique.Count -ne 1) { return $null }
+    return $unique[0]
+}
+
+function Get-MemoryNotes($modules) {
+    $items = @($modules | Where-Object { $_ })
+    $notes = New-Object System.Collections.Generic.List[string]
+    if ($items.Count -eq 1) {
+        $notes.Add('One memory module is installed. Dual-channel mode needs two matching modules.')
+    }
+    $compared = @()
+    foreach ($module in $items) {
+        $rated = Get-PartRatedSpeed ([string]$module.PartNumber)
+        $configured = 0
+        if (-not [int]::TryParse([string]$module.ConfiguredClockSpeed, [ref]$configured)) { return @($notes) }
+        if (-not $rated -or $configured -le 0) { return @($notes) }
+        $compared += [pscustomobject]@{ Part = ([string]$module.PartNumber).Trim(); Rated = $rated; Configured = $configured }
+    }
+    $slow = @($compared | Where-Object { $_.Configured -lt $_.Rated })
+    if ($slow.Count -gt 0) {
+        $detail = ($slow | ForEach-Object { '{0} is running at {1} MT/s and the part number is rated {2}' -f $_.Part, $_.Configured, $_.Rated }) -join '; '
+        $notes.Add("Windows is running this memory below the part number rating ($detail). EXPO or XMP may be off in BIOS.")
+    }
+    return @($notes)
+}
+
+function Test-DefenderPassiveNote($status) {
+    if ($null -eq $status) { return $null }
+    $realtime = $false
+    if ($null -ne $status.RealTimeProtectionEnabled) { $realtime = [bool]$status.RealTimeProtectionEnabled }
+    if ([string]$status.AMRunningMode -eq 'Passive' -and -not $realtime) {
+        return 'Defender is in passive mode, another antivirus such as Malwarebytes appears to be primary. Make sure its real-time protection is on.'
+    }
+    return $null
+}
+
+function Get-DriverReportLines($drivers) {
+    $best = @{}
+    foreach ($driver in @($drivers)) {
+        $name = ([string]$driver.DeviceName).Trim()
+        $version = ([string]$driver.DriverVersion).Trim()
+        if (-not $name -or -not $version) { continue }
+        if (-not $best.ContainsKey($name)) { $best[$name] = $driver }
+    }
+    $rows = @($best.Values | Sort-Object { ([string]$_.DeviceClass).Trim() }, { ([string]$_.DeviceName).Trim() })
+    $unsigned = @($rows | Where-Object { $_.IsSigned -eq $false })
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add('Driver summary')
+    $lines.Add("Total drivers: $($rows.Count)")
+    $lines.Add("Unsigned drivers: $($unsigned.Count)")
+    if ($unsigned.Count -eq 0) { $lines.Add('Drivers with problems: none') }
+    else {
+        $lines.Add('Drivers with problems: unsigned')
+        foreach ($item in $unsigned) { $lines.Add("- $(([string]$item.DeviceName).Trim()) is not signed") }
+    }
+    $groups = @(
+        @{ Title = 'Graphics'; Class = 'DISPLAY'; Name = 'Graphics|Radeon|GeForce' }
+        @{ Title = 'Chipset'; Class = 'SYSTEM'; Name = 'Chipset' }
+        @{ Title = 'Network'; Class = 'NET'; Name = 'Ethernet|Wi-Fi|Wireless|Network Adapter' }
+        @{ Title = 'Audio'; Class = 'MEDIA'; Name = 'Audio' }
+    )
+    foreach ($group in $groups) {
+        $named = @($rows | Where-Object { ([string]$_.DeviceName) -match $group.Name } | Select-Object -First 1)
+        $match = if ($named.Count -gt 0) { $named } else { @($rows | Where-Object { ([string]$_.DeviceClass) -eq $group.Class } | Select-Object -First 1) }
+        if ($match.Count -eq 0) { $lines.Add("$($group.Title): not listed") }
+        else {
+            $item = $match[0]
+            $date = ''
+            if ($item.DriverDate) {
+                try { $date = ([datetime]$item.DriverDate).ToString('M/d/yyyy') } catch { $date = [string]$item.DriverDate }
+            }
+            $lines.Add("$($group.Title): $(([string]$item.DeviceName).Trim()), version $(([string]$item.DriverVersion).Trim()), date $date")
+        }
+    }
+    $lines.Add('A date of 6/20/2006 on a Microsoft driver is normal. Those are Windows built-in drivers.')
+    $lines.Add('Driver list')
+    foreach ($item in $rows) {
+        $date = ''
+        if ($item.DriverDate) {
+            try { $date = ([datetime]$item.DriverDate).ToString('yyyy-MM-dd') } catch { $date = [string]$item.DriverDate }
+        }
+        $signed = if ($item.IsSigned -eq $false) { 'unsigned' } elseif ($item.IsSigned -eq $true) { 'signed' } else { 'sign status unknown' }
+        $class = ([string]$item.DeviceClass).Trim()
+        if (-not $class) { $class = 'no class' }
+        $provider = ([string]$item.DriverProviderName).Trim()
+        if (-not $provider) { $provider = 'no provider' }
+        $lines.Add("$class | $(([string]$item.DeviceName).Trim()) | $provider | $(([string]$item.DriverVersion).Trim()) | $date | $signed")
+    }
+    return @($lines)
+}
+
+function Split-DriverInventory($drivers) {
+    $rows = New-Object System.Collections.Generic.List[object]
+    $bare = New-Object System.Collections.Generic.List[string]
+    foreach ($driver in @($drivers)) {
+        $name = ([string]$driver.DeviceName).Trim()
+        if (-not $name) { continue }
+        $class = ([string]$driver.DeviceClass).Trim()
+        $provider = ([string]$driver.DriverProviderName).Trim()
+        $version = ([string]$driver.DriverVersion).Trim()
+        $date = if ($null -eq $driver.DriverDate) { '' } else { ([string]$driver.DriverDate).Trim() }
+        $signed = if ($null -eq $driver.IsSigned) { '' } else { ([string]$driver.IsSigned).Trim() }
+        if (-not $class -and -not $provider -and -not $version -and -not $date -and -not $signed) { $bare.Add($name) }
+        else { $rows.Add($driver) }
+    }
+    [pscustomobject]@{
+        Rows = @($rows)
+        Bare = @($bare | Sort-Object -Unique)
+    }
+}
+
 $platformChecks = @(
     @{ Name = 'Windows, PC and motherboard'; Seconds = 3; Run = {
         Report (Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber)
@@ -180,8 +310,10 @@ $platformChecks = @(
         Report (Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors)
         $pc = Get-CimInstance Win32_ComputerSystem
         Report ('Memory installed: {0:N1} GB' -f ($pc.TotalPhysicalMemory / 1GB))
-        Report (Get-CimInstance Win32_PhysicalMemory | Select-Object DeviceLocator,Manufacturer,PartNumber,
+        $memory = @(Get-CimInstance Win32_PhysicalMemory)
+        Report ($memory | Select-Object DeviceLocator,Manufacturer,PartNumber,
             @{Name='SizeGiB'; Expression={[Math]::Round($_.Capacity / 1GB, 1)}},Speed,ConfiguredClockSpeed)
+        foreach ($note in (Get-MemoryNotes $memory)) { Report $note }
     } }
     @{ Name = 'Graphics and displays'; Seconds = 3; Run = {
         Report (Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion,CurrentHorizontalResolution,CurrentVerticalResolution,CurrentRefreshRate)
@@ -504,12 +636,13 @@ function Save-DeviceOverview {
     $moduleSpeeds = @($modules | ForEach-Object { $_.Speed } | Where-Object { $_ -gt 0 } | Sort-Object -Unique)
     $configured = if ($clocks.Count) { 'Configured ' + ($clocks -join ' / ') } else { 'Configured speed unavailable' }
     $reported = if ($moduleSpeeds.Count) { 'module-reported ' + ($moduleSpeeds -join ' / ') } else { 'module speed unavailable' }
-    Set-Content -LiteralPath (Join-Path $folder 'overview.txt') -Encoding UTF8 -Value @(
+    $memoryNotes = @(Get-MemoryNotes $modules)
+    Set-Content -LiteralPath (Join-Path $folder 'overview.txt') -Encoding UTF8 -Value (@(
         "PC  $($pc.Manufacturer) $($pc.Model)   |   Board  $board"
         "CPU  $cpu"
         "GPU  $gpu"
         ('RAM  {0:N1} GB reported by Windows   |   {1}   |   {2}' -f ($pc.TotalPhysicalMemory/1GB),$configured,$reported)
-    )
+    ) + $memoryNotes)
 }
 
 function Restore-RegistryBackup {
@@ -523,6 +656,33 @@ function Restore-RegistryBackup {
     $reg = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\reg.exe') -ArgumentList ('import "{0}"' -f $copy) -NoNewWindow -Wait -PassThru
     if ($reg.ExitCode -ne 0) { throw "Registry import returned $($reg.ExitCode)." }
     Report 'Registry settings restored. Sign out to refresh Windows preferences.'
+}
+
+function Test-WinGetSuccess([int]$ExitCode, [string]$Output) {
+    if ($ExitCode -in @(0, 0x8A15002B, 0x8A150061, 0x8A15010D)) { return $true }
+    if ($Output -match 'No applicable upgrade found|does not apply to your system|No applicable update found') { return $true }
+    return $false
+}
+
+function Install-OptionalSpeccy {
+    if ($env:GAMING_PC_SPECCY -ne '1') { return }
+    $url = 'https://download.ccleaner.com/spsetup.exe'
+    Write-Host '>>> Optional Speccy download'
+    Report 'Optional Speccy download requested.'
+    if ($url -ne 'https://download.ccleaner.com/spsetup.exe') {
+        Record-Issue 'Speccy download was blocked because the address is not the official Piriform source.'
+        return
+    }
+    $dest = Join-Path $folder 'spsetup.exe'
+    try {
+        Invoke-WebRequest -Uri $url -OutFile $dest -UseBasicParsing
+        if (-not (Test-Path -LiteralPath $dest)) { throw 'The installer file was not saved.' }
+        $proc = Start-Process -FilePath $dest -Wait -PassThru
+        if ($proc.ExitCode -ne 0) { throw "Speccy installer exit code $($proc.ExitCode)." }
+        Report 'Speccy installer finished.'
+    } catch {
+        Record-Issue "Speccy was not downloaded. You may be offline. Official page: https://www.ccleaner.com/speccy/download/standard. $($_.Exception.Message)"
+    }
 }
 
 function Install-Apps([string[]]$ids) {
@@ -539,9 +699,11 @@ function Install-Apps([string[]]$ids) {
         Write-Host ">>> Installing or updating $id"
         try {
             $ErrorActionPreference = 'Continue'
+            $lines = New-Object System.Collections.Generic.List[string]
             & $winget install --id $id --exact --source $source --silent --disable-interactivity --accept-source-agreements --accept-package-agreements 2>&1 |
                 ForEach-Object {
                     $line = [string]$_
+                    $lines.Add($line)
                     Write-Host $line
                     if ($line -match '(\d{1,3}(?:\.\d+)?)\s*%') {
                         $value = [double]::Parse($Matches[1],[Globalization.CultureInfo]::InvariantCulture)
@@ -551,7 +713,8 @@ function Install-Apps([string[]]$ids) {
                     }
                 }
             $code = $LASTEXITCODE
-            if ($code -notin @(0, 0x8A15002B, 0x8A150061, 0x8A15010D)) { throw "WinGet exit code $code." }
+            $logText = $lines -join "`n"
+            if (-not (Test-WinGetSuccess $code $logText)) { throw "WinGet exit code $code." }
             if ($code -eq 0) { Report "$id installed or updated." }
             else { Report "$id already installed or has no applicable update." }
         } catch {
@@ -568,7 +731,9 @@ function Install-SelectedApps {
         '9PGW18NPBZV5', 'PrismLauncher.PrismLauncher', 'NexusMods.Vortex',
         'OBSProject.OBSStudio', 'Mozilla.Firefox', 'Spotify.Spotify',
         'TheDocumentFoundation.LibreOffice', 'Notepad++.Notepad++',
-        'VideoLAN.VLC', '7zip.7zip', 'REALiX.HWiNFO', 'Piriform.Speccy',
+        'VideoLAN.VLC', '7zip.7zip', 'REALiX.HWiNFO', 'Malwarebytes.Malwarebytes',
+        'Brave.Brave', 'Google.Chrome', 'GOG.Galaxy', 'Ubisoft.Connect',
+        'ElectronicArts.EADesktop', 'Blizzard.BattleNet',
         'Bitwarden.Bitwarden', 'Tailscale.Tailscale', 'NVAccess.NVDA'
     )
     $requested = @($env:GAMING_PC_SELECTED_APPS -split ';' | Where-Object { $_ })
@@ -579,15 +744,32 @@ function Install-SelectedApps {
     Install-Apps $selected
 }
 
+function Test-CheckpointSupportsConfirm($command) {
+    return $null -ne $command -and $null -ne $command.Parameters -and $command.Parameters.ContainsKey('Confirm')
+}
+
 function Get-RestorePointSkipReason([string]$detail) {
     $text = [string]$detail
     if ($text -match '1440|24 hours|already been created|frequency|once every') {
         return 'Windows allows about one restore point every 24 hours.'
     }
-    if ($text -match 'disabled|not enabled|System Protection|protection is off|service is not|not running|80070422|80042302|unavailable') {
-        return 'System Protection is off or System Restore is unavailable.'
+    if ($text -match 'disabled|not enabled|System Protection|protection is off|service is not|not running|80070422|80042302|unavailable|Confirm') {
+        return 'System Protection is off for C: or System Restore is unavailable.'
     }
     return 'Windows could not create a restore point.'
+}
+
+function Invoke-CheckpointComputer([string]$Description, [string]$RestorePointType) {
+    $command = Get-Command Checkpoint-Computer -ErrorAction Stop
+    $warnings = $null
+    if (Test-CheckpointSupportsConfirm $command) {
+        Checkpoint-Computer -Description $Description -RestorePointType $RestorePointType -Confirm:$false `
+            -WarningVariable warnings -WarningAction SilentlyContinue -ErrorAction Stop
+    } else {
+        Checkpoint-Computer -Description $Description -RestorePointType $RestorePointType `
+            -WarningVariable warnings -WarningAction SilentlyContinue -ErrorAction Stop
+    }
+    return @($warnings | ForEach-Object { "$_" })
 }
 
 function New-SetupRestorePoint {
@@ -596,28 +778,40 @@ function New-SetupRestorePoint {
         else { 'MODIFY_SETTINGS' }
     $description = "PC Ready Kit before $runMode"
     if ($description.Length -gt 64) { $description = $description.Substring(0, 64) }
-    $warnings = $null
     $created = $false
     $failure = ''
+    $warnings = @()
     try {
-        # Confirm is forced off so a non-interactive setup does not wait on a prompt.
-        Checkpoint-Computer -Description $description -RestorePointType $type -Confirm:$false `
-            -WarningVariable warnings -WarningAction SilentlyContinue -ErrorAction Stop
+        $warnings = @(Invoke-CheckpointComputer $description $type)
         $created = $true
     } catch {
         $failure = $_.Exception.Message
+        $reason = Get-RestorePointSkipReason $failure
+        if ($env:GAMING_PC_ENABLE_RESTORE -eq '1' -and $reason -match 'System Protection') {
+            try {
+                Enable-ComputerRestore -Drive ($env:SystemDrive + '\')
+                Add-Note "System Protection was turned on for $($env:SystemDrive) because that option was checked."
+                $warnings = @(Invoke-CheckpointComputer $description $type)
+                $created = $true
+                $failure = ''
+            } catch {
+                $failure = $_.Exception.Message
+            }
+        }
     }
-    $detail = (@($warnings | ForEach-Object { "$_" }) + @($failure) | Where-Object { $_ }) -join ' '
+    $detail = (@($warnings) + @($failure) | Where-Object { $_ }) -join ' '
     $detail = $detail.Trim()
     if ($created -and -not $detail) {
         $message = "Created a system restore point before changing this PC ($runMode)."
-    } else {
-        $reason = Get-RestorePointSkipReason $detail
-        $message = "No system restore point was created. $reason Setup will continue."
-        if ($detail) { $message = "$message $detail" }
+        Write-Host $message
+        Report $message
+        return
     }
+    $reason = Get-RestorePointSkipReason $detail
+    $message = "No system restore point was created. $reason Setup will continue."
+    if ($detail) { $message = "$message $detail" }
     Write-Host $message
-    Report $message
+    Record-Issue $message
 }
 
 $finalStep = @{ Name = 'Final report'; Seconds = 2; Run = {
@@ -631,12 +825,16 @@ $windowsUpdateStep = @{ Name = 'Windows Update check'; Seconds = 60; Run = {
     foreach ($update in $result.Updates) { Report $update.Title }
     if ($result.ResultCode -ne 2) { throw "Update search status $($result.ResultCode)." }
     if ($result.Updates.Count -eq 0) { Report 'No software updates reported.' }
+    else { Record-Issue "Windows Update reported $($result.Updates.Count) pending updates." }
     Report 'Open Windows Update to review and install system updates.'
 } }
 $defenderStep = @{ Name = 'Defender signatures and quick scan'; Seconds = 210; Run = {
     try { Update-MpSignature } catch { Record-Issue "Defender signatures - $($_.Exception.Message)" }
     Start-MpScan -ScanType QuickScan
-    Report (Get-MpComputerStatus | Select-Object AMRunningMode,AntivirusEnabled,RealTimeProtectionEnabled,AntivirusSignatureLastUpdated,QuickScanEndTime)
+    $defender = Get-MpComputerStatus
+    Report ($defender | Select-Object AMRunningMode,AntivirusEnabled,RealTimeProtectionEnabled,AntivirusSignatureLastUpdated,QuickScanEndTime)
+    $defenderNote = Test-DefenderPassiveNote $defender
+    if ($defenderNote) { Add-Note $defenderNote }
 } }
 $appInventory = @{ Name = 'Installed apps and startup'; Seconds = 10; Run = {
     $paths = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
@@ -651,9 +849,7 @@ $appInventory = @{ Name = 'Installed apps and startup'; Seconds = 10; Run = {
     Report (Get-CimInstance Win32_StartupCommand | Select-Object -ExpandProperty Name | Sort-Object -Unique)
 } }
 $driverInventory = @{ Name = 'Installed driver inventory'; Seconds = 12; Run = {
-    Report (Get-CimInstance Win32_PnPSignedDriver |
-        Where-Object DeviceName | Sort-Object DeviceClass,DeviceName -Unique |
-        Select-Object DeviceClass,DeviceName,DriverProviderName,DriverVersion,DriverDate,IsSigned)
+    foreach ($line in (Get-DriverReportLines (Get-CimInstance Win32_PnPSignedDriver))) { Report $line }
 } }
 
 $restorePointStep = @{ Name = 'System restore point'; Seconds = 20; Run = { New-SetupRestorePoint } }
@@ -676,8 +872,8 @@ switch ($runMode) {
             @{ Name = 'Steam and Epic Games Launcher'; Seconds = 120; Run = {
                 Install-Apps @('Valve.Steam','EpicGames.EpicGamesLauncher')
             } }
-            @{ Name = 'OBS, VLC, 7-Zip, HWiNFO, Speccy and Malwarebytes'; Seconds = 240; Run = {
-                Install-Apps @('OBSProject.OBSStudio','VideoLAN.VLC','7zip.7zip','REALiX.HWiNFO','Piriform.Speccy','Malwarebytes.Malwarebytes')
+            @{ Name = 'OBS, VLC, 7-Zip, HWiNFO and Malwarebytes'; Seconds = 240; Run = {
+                Install-Apps @('OBSProject.OBSStudio','VideoLAN.VLC','7zip.7zip','REALiX.HWiNFO','Malwarebytes.Malwarebytes')
             } }
             $finalStep
         )
@@ -732,12 +928,23 @@ switch ($runMode) {
         )
     }
     'apps' {
-        $count = @($env:GAMING_PC_SELECTED_APPS -split ';' | Where-Object { $_ }).Count
-        $steps = @(
-            $restorePointStep
-            @{ Name = 'Install selected apps'; Seconds = 45 * $count; Run = { Install-SelectedApps } }
-            $finalStep
-        )
+        $ids = @($env:GAMING_PC_SELECTED_APPS -split ';' | Where-Object { $_ })
+        $speccy = $env:GAMING_PC_SPECCY -eq '1'
+        if ($ids.Count -eq 0 -and -not $speccy) {
+            $steps = @(
+                @{ Name = 'No apps selected'; Seconds = 1; Run = {
+                    Report 'No apps selected. App install was skipped.'
+                    Write-Host 'No apps selected. App install was skipped.'
+                } }
+                $finalStep
+            )
+        } else {
+            $steps = @($restorePointStep)
+            if ($ids.Count -gt 0) {
+                $steps += @{ Name = 'Install selected apps'; Seconds = 45 * $ids.Count; Run = { Install-SelectedApps } }
+            }
+            $steps += $finalStep
+        }
     }
     'undo' {
         $steps = @(
@@ -800,6 +1007,60 @@ foreach ($step in $steps) {
     $budgetSpent += $step.Seconds
     Show-SetupProgress "$($step.Name) $status"
 }
+if ($env:GAMING_PC_SPECCY -eq '1') {
+    Write-Host '>>> Optional Speccy download'
+    Report '=== Optional Speccy download ==='
+    try { Install-OptionalSpeccy } catch { Record-Issue $_.Exception.Message }
+}
+$summary = New-Object System.Collections.Generic.List[string]
+$summary.Add('PC Ready Kit summary')
+$summary.Add('Set up. Tune up. Game on.')
+$summary.Add('by COGI Industries')
+$summary.Add('Gaming PC setup and repair for Windows')
+$summary.Add('')
+$summary.Add('Issues')
+if ($issues.Count -eq 0) { $summary.Add('No issues recorded.') }
+else { foreach ($item in $issues) { $summary.Add("- $item") } }
+$summary.Add('')
+$summary.Add('Notes')
+if (-not $notes -or $notes.Count -eq 0) { $summary.Add('No notes.') }
+else { foreach ($item in $notes) { $summary.Add("- $item") } }
+$summary.Add('')
+$summary.Add('Next steps')
+$summary.Add('- Read the issues and notes above before the detailed sections.')
+if (@($issues | Where-Object { $_ -match 'pending updates' }).Count -gt 0) {
+    $summary.Add('- Open Windows Update and install the pending updates.')
+}
+if ($notes -and @($notes | Where-Object { $_ -match 'passive mode' }).Count -gt 0) {
+    $summary.Add('- Confirm the other antivirus real-time protection is turned on.')
+}
+if (@($issues | Where-Object { $_ -match 'restore point' }).Count -gt 0) {
+    $summary.Add('- A restore point was not created. Setup continued.')
+}
+$summary.Add('- The detailed sections follow this summary.')
+$summary.Add('')
+$summary.Add('Details')
+$existing = @(Get-Content -LiteralPath $report -ErrorAction SilentlyContinue)
+Set-Content -LiteralPath $report -Value (@($summary) + $existing) -Encoding UTF8
+$stamp = Get-Date -Format 'yyyy-MM-dd HHmm'
+$copyName = "PC Ready Kit report $stamp.txt"
+$copyPath = $null
+foreach ($dir in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('MyDocuments'))) {
+    if ([string]::IsNullOrWhiteSpace($dir) -or -not (Test-Path -LiteralPath $dir)) { continue }
+    try {
+        $dest = Join-Path $dir $copyName
+        Copy-Item -LiteralPath $report -Destination $dest -Force
+        $copyPath = $dest
+        break
+    } catch {}
+}
+if ($copyPath) {
+    Write-Host "REPORT_COPY $copyPath"
+    Report "Report copy saved to $copyPath"
+} else {
+    Write-Host "REPORT_COPY $report"
+    Record-Issue "The report could not be copied to Desktop or Documents. It remains at $report"
+}
 Write-Host "Report saved to $report"
 Write-Host "Issues recorded $($issues.Count)"
 # Console runs have no setup directory. Only a full setup opens Windows Update and Notepad.
@@ -821,7 +1082,9 @@ try {
     Add-Type -ReferencedAssemblies $refs -TypeDefinition $windowSource
     [SetupWindow]::Run($env:GAMING_PC_SETUP_FILE, $env:SETUP_POWERSHELL, $bundleDigest)
 } catch {
-    [System.Windows.Forms.MessageBox]::Show($_.Exception.Message, 'PC Ready Kit', 'OK', 'Error') | Out-Null
+    $log = Join-Path $env:TEMP 'pc-ready-kit-error.log'
+    try { Add-Content -LiteralPath $log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + [Environment]::NewLine + ($_ | Out-String)) } catch {}
+    [System.Windows.Forms.MessageBox]::Show('PC Ready Kit hit a problem and stopped. The details were saved in pc-ready-kit-error.log in your temporary folder.', 'PC Ready Kit', 'OK', 'Error') | Out-Null
     exit 1
 }
 :WINDOW_SOURCE
@@ -861,8 +1124,8 @@ public sealed class SetupWindow : Form
         "Hardware scan + VLC", "Driver review", "Repair Windows", "Privacy and debloat" };
     private static readonly string[] ModeDetails = {
         "Read device specs, controllers and installed drivers. This does not change the PC.",
-        "Creates a restore point when it can, then checks updates, scans with Defender, applies preferences and installs the gaming bundle, including Speccy.",
-        "Installs the apps you check. Everything starts unchecked, including Speccy, Bitwarden, Tailscale and NVDA.",
+        "Creates a restore point when it can, then checks updates, scans with Defender, applies preferences and installs the gaming bundle. Speccy is not included.",
+        "Check the list, then run. Only checked apps are installed. Nothing starts checked. If none are checked, app install is skipped.",
         "Creates a restore point when it can, then installs or updates VLC, 7-Zip and HWiNFO.",
         "Creates a restore point when it can, scans hardware, and installs or updates VLC.",
         "Searches Windows Update for matching drivers, then lets you review the list. This does not install drivers.",
@@ -885,7 +1148,6 @@ public sealed class SetupWindow : Form
         { "VLC", "Media player", "VideoLAN.VLC" },
         { "7-Zip", "Compressed files", "7zip.7zip" },
         { "HWiNFO", "Hardware monitoring", "REALiX.HWiNFO" },
-        { "Speccy", "Hardware specifications", "Piriform.Speccy" },
         { "Bitwarden", "Password manager", "Bitwarden.Bitwarden" },
         { "Tailscale", "Private network", "Tailscale.Tailscale" },
         { "NVDA", "Screen reader. Installs only if you check it", "NVAccess.NVDA" }
@@ -934,8 +1196,18 @@ public sealed class SetupWindow : Form
     private string undoDigest;
     private string sensorPath;
     private string sensorHelp = "HWiNFO waiting for live data";
+    private readonly Panel appPicker = new Panel();
+    private readonly CheckedListBox appList = new CheckedListBox();
+    private readonly ComboBox appGroup = new ComboBox();
+    private readonly CheckBox protectBox = new CheckBox();
+    private readonly List<string> pickerIds = new List<string>();
+    private readonly List<string> pickerGroups = new List<string>();
+    private string userReportPath;
+    private bool reportOffered;
     private string runningMode;
     private bool ranCurrentMode;
+    private bool workerStarted;
+    private bool overviewStarted;
     private bool contrastOn;
     private bool liveDashboard = true;
     private int announcedBucket = -1;
@@ -949,6 +1221,13 @@ public sealed class SetupWindow : Form
     {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += delegate(object sender, ThreadExceptionEventArgs args) {
+            CrashLog.Write(args.Exception);
+        };
+        AppDomain.CurrentDomain.UnhandledException += delegate(object sender, UnhandledExceptionEventArgs args) {
+            CrashLog.Write(args.ExceptionObject as Exception);
+        };
         Application.Run(new SetupWindow(batchPath, powershellPath, bundleDigest));
     }
 
@@ -1025,6 +1304,8 @@ public sealed class SetupWindow : Form
         dashboard.Controls.Add(pcSpecs, 0, 0);
         temperatures.Tag = "accent";
         temperatures.Dock = DockStyle.Fill;
+        temperatures.AutoEllipsis = false;
+        temperatures.AutoSize = false;
         temperatures.AccessibleDescription = "CPU and GPU temperatures when a sensor feed is connected.";
         temperatures.SetText(sensorHelp, sensorHelp, false);
         dashboard.Controls.Add(temperatures, 1, 0);
@@ -1146,8 +1427,22 @@ public sealed class SetupWindow : Form
         buttons.Controls.AddRange(new Control[] { start, report, review, undo, updates, controllers, grok });
         layout.Controls.Add(buttons, 0, 4);
 
+        BuildAppPicker();
+        var workArea = new TableLayoutPanel {
+            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2,
+            Margin = new Padding(12, 0, 12, 8)
+        };
+        workArea.RowStyles.Add(new RowStyle(SizeType.Absolute, 44F));
+        workArea.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+        protectBox.Text = "Turn on System Protection for C: if it is off";
+        protectBox.Dock = DockStyle.Fill;
+        protectBox.AccessibleName = "Turn on System Protection for drive C if it is off";
+        protectBox.AccessibleDescription = "Unchecked. When checked, a setup that changes this PC may turn System Protection on for drive C before creating a restore point.";
+        protectBox.TabIndex = 16;
+        workArea.Controls.Add(protectBox, 0, 0);
+        var body = new Panel { Dock = DockStyle.Fill };
         log.Dock = DockStyle.Fill;
-        log.Margin = new Padding(12, 0, 12, 8);
+        log.Margin = Padding.Empty;
         log.ReadOnly = true;
         log.DetectUrls = false;
         log.BorderStyle = BorderStyle.None;
@@ -1159,7 +1454,12 @@ public sealed class SetupWindow : Form
         log.AccessibleDescription = "Setup output. Move here to read lines written during a run.";
         log.TabIndex = 15;
         log.TabStop = true;
-        layout.Controls.Add(log, 0, 5);
+        appPicker.Dock = DockStyle.Fill;
+        appPicker.Visible = false;
+        body.Controls.Add(log);
+        body.Controls.Add(appPicker);
+        workArea.Controls.Add(body, 0, 1);
+        layout.Controls.Add(workArea, 0, 5);
 
         mode.SelectedIndexChanged += delegate {
             if (mode.SelectedIndex < 0) { return; }
@@ -1169,20 +1469,18 @@ public sealed class SetupWindow : Form
             start.AccessibleDescription = "Runs " + ModeNames[mode.SelectedIndex] + ". " + detail;
             ranCurrentMode = false;
             UpdateRunLabel();
+            ShowAppPicker(RunModes[mode.SelectedIndex] == "apps" && !workerStarted);
         };
         mode.SelectedIndex = 0;
 
         timer.Interval = 150;
-        timer.Tick += delegate {
-            if (worker != null) { UpdateSetup(); }
-            UpdateDashboard();
-        };
+        timer.Tick += delegate { OnTimer(); };
         Shown += delegate {
             if (liveDashboard) { BeginOverview(); }
-            timer.Start();
+            if (!IsDisposed) { timer.Start(); }
         };
         FormClosing += delegate(object sender, FormClosingEventArgs e) {
-            if (worker != null && e.CloseReason == CloseReason.UserClosing)
+            if (workerStarted && worker != null && e.CloseReason == CloseReason.UserClosing)
             {
                 e.Cancel = true;
                 status.SetText("Setup is still running. Keep this window open.",
@@ -1200,8 +1498,62 @@ public sealed class SetupWindow : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { SystemEvents.UserPreferenceChanged -= SystemPreferenceChanged; }
+        if (disposing)
+        {
+            SystemEvents.UserPreferenceChanged -= SystemPreferenceChanged;
+            timer.Stop();
+            ReleaseProcess(ref worker, ref workerStarted, false);
+            ReleaseProcess(ref overview, ref overviewStarted, false);
+            timer.Dispose();
+        }
         base.Dispose(disposing);
+    }
+
+    private void OnTimer()
+    {
+        try
+        {
+            if (workerStarted) { UpdateSetup(); }
+            UpdateDashboard();
+        }
+        catch (InvalidOperationException)
+        {
+            timer.Stop();
+            workerStarted = false;
+            overviewStarted = false;
+            ShowProgress(completed, "PC Ready Kit lost track of a Windows process. See the log.", "ETA unavailable");
+            log.AppendText("A Windows process was already closed." + Environment.NewLine);
+        }
+    }
+
+    private static bool TryReadProcess(Process process, out bool exited, out int exitCode)
+    {
+        exited = false;
+        exitCode = 0;
+        if (process == null) { return false; }
+        try
+        {
+            exited = process.HasExited;
+            if (exited) { exitCode = process.ExitCode; }
+            return true;
+        }
+        catch (InvalidOperationException) { return false; }
+        catch (Win32Exception) { return false; }
+    }
+
+    private void ReleaseProcess(ref Process process, ref bool started, bool restartTimer)
+    {
+        timer.Stop();
+        var current = process;
+        process = null;
+        started = false;
+        if (current != null)
+        {
+            try { current.Dispose(); }
+            catch (InvalidOperationException) { }
+            catch (Win32Exception) { }
+        }
+        if (restartTimer && !IsDisposed) { timer.Start(); }
     }
 
     private void SystemPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
@@ -1375,20 +1727,198 @@ public sealed class SetupWindow : Form
         return button;
     }
 
+    private void BuildAppPicker()
+    {
+        string[][] options = {
+            new[] { "Browsers", "Firefox", "Mozilla.Firefox" },
+            new[] { "Browsers", "Brave", "Brave.Brave" },
+            new[] { "Browsers", "Chrome", "Google.Chrome" },
+            new[] { "Chat", "Discord", "Discord.Discord" },
+            new[] { "Game launchers", "Steam", "Valve.Steam" },
+            new[] { "Game launchers", "Epic Games", "EpicGames.EpicGamesLauncher" },
+            new[] { "Game launchers", "GOG Galaxy", "GOG.Galaxy" },
+            new[] { "Game launchers", "Ubisoft Connect", "Ubisoft.Connect" },
+            new[] { "Game launchers", "EA app", "ElectronicArts.EADesktop" },
+            new[] { "Game launchers", "Battle.net", "Blizzard.BattleNet" },
+            new[] { "Media and tools", "OBS Studio", "OBSProject.OBSStudio" },
+            new[] { "Media and tools", "VLC", "VideoLAN.VLC" },
+            new[] { "Media and tools", "7-Zip", "7zip.7zip" },
+            new[] { "Media and tools", "HWiNFO", "REALiX.HWiNFO" },
+            new[] { "Media and tools", "Malwarebytes", "Malwarebytes.Malwarebytes" },
+            new[] { "Optional", "Optional: download Speccy (Piriform) for a detailed hardware view", "speccy" },
+            new[] { "Optional", "Bitwarden", "Bitwarden.Bitwarden" },
+            new[] { "Optional", "Tailscale", "Tailscale.Tailscale" },
+            new[] { "Optional", "NVDA", "NVAccess.NVDA" }
+        };
+        appPicker.BackColor = card;
+        appList.Dock = DockStyle.Fill;
+        appList.CheckOnClick = true;
+        appList.IntegralHeight = false;
+        appList.BackColor = card;
+        appList.ForeColor = ink;
+        appList.AccessibleName = "Choose apps";
+        appList.AccessibleDescription = "All apps start unchecked. Space checks the focused app. Run installs only the checked apps.";
+        appList.TabIndex = 20;
+        var seen = new List<string>();
+        for (var i = 0; i < options.Length; i++)
+        {
+            if (!seen.Contains(options[i][0])) { seen.Add(options[i][0]); }
+            appList.Items.Add(options[i][0] + ": " + options[i][1]);
+            pickerGroups.Add(options[i][0]);
+            pickerIds.Add(options[i][2]);
+        }
+        appGroup.DropDownStyle = ComboBoxStyle.DropDownList;
+        appGroup.AccessibleName = "App group";
+        appGroup.AccessibleDescription = "Choose a group, then select all in that group.";
+        appGroup.TabIndex = 21;
+        appGroup.Width = 180;
+        foreach (var name in seen) { appGroup.Items.Add(name); }
+        if (appGroup.Items.Count > 0) { appGroup.SelectedIndex = 0; }
+        var tools = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 48, WrapContents = false };
+        var selectGroup = AddButton(new Button(), "Select all in &group", "Select all in group",
+            "Checks every app in the selected group.", SelectAppGroup);
+        selectGroup.TabIndex = 22;
+        var clear = AddButton(new Button(), "Clear &all", "Clear all",
+            "Unchecks every app.", ClearApps);
+        clear.TabIndex = 23;
+        tools.Controls.Add(appGroup);
+        tools.Controls.Add(selectGroup);
+        tools.Controls.Add(clear);
+        var help = new Label {
+            Text = "Choose apps. Nothing is checked until you check it.",
+            Dock = DockStyle.Top, Height = 28, ForeColor = muted
+        };
+        appPicker.Controls.Add(appList);
+        appPicker.Controls.Add(tools);
+        appPicker.Controls.Add(help);
+        LoadAppSelection();
+        appList.ItemCheck += delegate {
+            if (IsHandleCreated) { BeginInvoke(new Action(SaveAppSelection)); }
+        };
+    }
+
+    private void ShowAppPicker(bool show)
+    {
+        appPicker.Visible = show;
+        log.Visible = !show;
+        if (show) { appPicker.BringToFront(); }
+    }
+
+    private void SelectAppGroup()
+    {
+        var group = appGroup.SelectedItem as string;
+        if (group == null) { return; }
+        for (var i = 0; i < pickerGroups.Count; i++)
+        {
+            if (pickerGroups[i] == group) { appList.SetItemChecked(i, true); }
+        }
+        SaveAppSelection();
+    }
+
+    private void ClearApps()
+    {
+        for (var i = 0; i < appList.Items.Count; i++) { appList.SetItemChecked(i, false); }
+        SaveAppSelection();
+    }
+
+    private string SelectionFolder()
+    {
+        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PC Ready Kit");
+        Directory.CreateDirectory(root);
+        return Path.Combine(root, "apps.json");
+    }
+
+    private void SaveAppSelection()
+    {
+        try
+        {
+            var builder = new StringBuilder();
+            builder.Append("{\"apps\":[");
+            var first = true;
+            for (var i = 0; i < appList.Items.Count; i++)
+            {
+                if (!appList.GetItemChecked(i) || pickerIds[i] == "speccy") { continue; }
+                if (!first) { builder.Append(','); }
+                first = false;
+                builder.Append('"').Append(pickerIds[i]).Append('"');
+            }
+            builder.Append("],\"speccy\":").Append(SpeccyChecked() ? "true" : "false");
+            builder.Append(",\"protect\":").Append(protectBox.Checked ? "true" : "false").Append('}');
+            File.WriteAllText(SelectionFolder(), builder.ToString());
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    private void LoadAppSelection()
+    {
+        try
+        {
+            var path = SelectionFolder();
+            if (!File.Exists(path)) { return; }
+            var json = File.ReadAllText(path);
+            for (var i = 0; i < pickerIds.Count; i++)
+            {
+                if (pickerIds[i] == "speccy")
+                {
+                    appList.SetItemChecked(i, json.IndexOf("\"speccy\":true", StringComparison.Ordinal) >= 0);
+                }
+                else
+                {
+                    appList.SetItemChecked(i, json.IndexOf("\"" + pickerIds[i] + "\"", StringComparison.Ordinal) >= 0);
+                }
+            }
+            protectBox.Checked = json.IndexOf("\"protect\":true", StringComparison.Ordinal) >= 0;
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    private bool SpeccyChecked()
+    {
+        for (var i = 0; i < pickerIds.Count; i++)
+        {
+            if (pickerIds[i] == "speccy" && appList.GetItemChecked(i)) { return true; }
+        }
+        return false;
+    }
+
+    internal string SelectedWingetIds()
+    {
+        var ids = new List<string>();
+        for (var i = 0; i < pickerIds.Count; i++)
+        {
+            if (pickerIds[i] != "speccy" && appList.GetItemChecked(i)) { ids.Add(pickerIds[i]); }
+        }
+        return string.Join(";", ids.ToArray());
+    }
+
     private void BeginOverview()
     {
+        Process started = null;
         try
         {
             var directory = WorkerProcess.RunFolder(false);
             overviewPath = Path.Combine(directory, "overview.txt");
             var info = WorkerProcess.StartInfo(powershellPath, batchPath, bundleDigest, "overview", directory,
                 new Dictionary<string, string>());
-            overview = Process.Start(info);
+            started = new Process { StartInfo = info };
+            if (!started.Start()) { throw new InvalidOperationException("Windows did not start the hardware summary."); }
+            overview = started;
+            overviewStarted = true;
+            started = null;
             overview.BeginOutputReadLine();
             overview.BeginErrorReadLine();
         }
         catch (Exception ex)
         {
+            overviewStarted = false;
+            if (overview != null) { ReleaseProcess(ref overview, ref overviewStarted, false); }
+            if (started != null)
+            {
+                try { started.Dispose(); }
+                catch (InvalidOperationException) { }
+            }
             pcSpecs.SetText("Hardware summary unavailable. " + ex.Message,
                 "Hardware summary unavailable. " + ex.Message, true);
         }
@@ -1396,20 +1926,28 @@ public sealed class SetupWindow : Form
 
     private void UpdateDashboard()
     {
-        if (overview != null && overview.HasExited)
+        if (overviewStarted && overview != null)
         {
-            overview.Dispose();
-            overview = null;
-            try
+            bool overviewExited;
+            int ignored;
+            if (!TryReadProcess(overview, out overviewExited, out ignored))
             {
-                var text = File.Exists(overviewPath)
-                    ? File.ReadAllText(overviewPath).Trim()
-                    : "Hardware summary unavailable. Try Hardware scan only.";
-                pcSpecs.SetText(text, text, true);
+                ReleaseProcess(ref overview, ref overviewStarted, true);
             }
-            catch (IOException)
+            else if (overviewExited)
             {
-                pcSpecs.SetText("Hardware summary unavailable.", "Hardware summary unavailable.", true);
+                ReleaseProcess(ref overview, ref overviewStarted, true);
+                try
+                {
+                    var text = File.Exists(overviewPath)
+                        ? File.ReadAllText(overviewPath).Trim()
+                        : "Hardware summary unavailable. Try Hardware scan only.";
+                    pcSpecs.SetText(text, text, true);
+                }
+                catch (IOException)
+                {
+                    pcSpecs.SetText("Hardware summary unavailable.", "Hardware summary unavailable.", true);
+                }
             }
         }
 
@@ -1443,7 +1981,7 @@ public sealed class SetupWindow : Form
     private void WaitForMonitor()
     {
         sensorPath = null;
-        sensorHelp = "In HWiNFO Sensors Settings, enable Shared Memory Support.";
+        sensorHelp = "In HWiNFO Sensors Settings,\r\nenable Shared Memory Support.";
         lastSensorRead = DateTime.MinValue;
         UpdateDashboard();
     }
@@ -1471,13 +2009,15 @@ public sealed class SetupWindow : Form
 
     private void StartSetup(string selectedMode, string selectedDrivers, string selectedApps = "")
     {
-        if (worker != null) { return; }
+        if (workerStarted) { return; }
+        Process started = null;
         try
         {
             var elevated = WorkerProcess.RequiresElevation(selectedMode);
             runFolder = WorkerProcess.RunFolder(elevated);
             runningMode = selectedMode;
             log.Clear();
+            ShowAppPicker(false);
             mode.Enabled = start.Enabled = report.Enabled = review.Enabled = undo.Enabled =
                 preview.Enabled = options.Enabled = sensors.Enabled = csv.Enabled = false;
             start.Text = "Running...";
@@ -1485,22 +2025,28 @@ public sealed class SetupWindow : Form
             announcedBucket = -1;
             closedStreams = 0;
             workerExitedAt = null;
+            reportOffered = false;
             var selection = new Dictionary<string, string> {
                 { "GAMING_PC_TWEAKS", string.Join(";", tweaks) },
                 { "GAMING_PC_SELECTED_DRIVERS", selectedDrivers },
                 { "GAMING_PC_SELECTED_APPS", selectedApps },
                 { "GAMING_PC_UNDO_PATH", selectedMode == "undo" ? undoPath : "" },
-                { "GAMING_PC_UNDO_DIGEST", selectedMode == "undo" ? undoDigest : "" }
+                { "GAMING_PC_UNDO_DIGEST", selectedMode == "undo" ? undoDigest : "" },
+                { "GAMING_PC_SPECCY", SpeccyChecked() ? "1" : "" },
+                { "GAMING_PC_ENABLE_RESTORE", protectBox.Checked ? "1" : "" }
             };
             var info = WorkerProcess.StartInfo(powershellPath, batchPath, bundleDigest, selectedMode, runFolder, selection);
-            ShowProgress(0, info.UseShellExecute ? "Awaiting administrator approval" : "Starting Windows setup", "Estimating time");
-            worker = new Process { StartInfo = info };
+            ShowProgress(0, info.UseShellExecute ? "Awaiting administrator approval" : "Starting PC Ready Kit", "Estimating time");
+            started = new Process { StartInfo = info };
             if (info.RedirectStandardOutput)
             {
-                worker.OutputDataReceived += ReceiveOutput;
-                worker.ErrorDataReceived += ReceiveOutput;
+                started.OutputDataReceived += ReceiveOutput;
+                started.ErrorDataReceived += ReceiveOutput;
             }
-            worker.Start();
+            if (!started.Start()) { throw new InvalidOperationException("Windows did not start the setup process."); }
+            worker = started;
+            workerStarted = true;
+            started = null;
             reportPath = Path.Combine(runFolder, "report.txt");
             if (elevated) { elevatedLog = new WorkerLog(runFolder); }
             if (info.RedirectStandardOutput)
@@ -1508,16 +2054,26 @@ public sealed class SetupWindow : Form
                 worker.BeginOutputReadLine();
                 worker.BeginErrorReadLine();
             }
+            if (!IsDisposed) { timer.Start(); }
         }
         catch (Exception ex)
         {
-            if (worker != null) { worker.Dispose(); worker = null; }
+            workerStarted = false;
+            if (worker != null) { ReleaseProcess(ref worker, ref workerStarted, false); }
+            if (started != null)
+            {
+                try { started.Dispose(); }
+                catch (InvalidOperationException) { }
+                catch (Win32Exception) { }
+            }
             log.AppendText(ex.Message + Environment.NewLine);
             RestoreRunControls();
             var windowsError = ex as Win32Exception;
             var message = windowsError != null && windowsError.NativeErrorCode == 1223
-                ? "Administrator approval canceled" : "Setup could not start";
+                ? "Administrator approval was canceled. Nothing was changed."
+                : "PC Ready Kit could not start. Nothing was changed.";
             ShowProgress(0, message, "ETA unavailable");
+            ShowAppPicker(selectedMode == "apps");
         }
     }
 
@@ -1539,7 +2095,7 @@ public sealed class SetupWindow : Form
 
     private void UpdateRunLabel()
     {
-        if (worker != null)
+        if (workerStarted)
         {
             start.Text = "Running...";
             start.AccessibleName = "Running";
@@ -1558,7 +2114,22 @@ public sealed class SetupWindow : Form
 
     private void UpdateSetup()
     {
-        var exited = worker.HasExited;
+        if (!workerStarted || worker == null) { return; }
+        bool exited;
+        int exitCode;
+        if (!TryReadProcess(worker, out exited, out exitCode))
+        {
+            if (elevatedLog != null) { elevatedLog.Dispose(); elevatedLog = null; }
+            ReleaseProcess(ref worker, ref workerStarted, true);
+            RestoreRunControls();
+            var lost = completed >= 100
+                ? "Setup finished. The setup process was already closed."
+                : "PC Ready Kit lost track of the setup process. See the log.";
+            ShowProgress(completed, lost, completed >= 100 ? "00:00:00 left" : "ETA unavailable");
+            log.AppendText("The setup process was already closed." + Environment.NewLine);
+            OfferReport();
+            return;
+        }
         if (elevatedLog != null) { elevatedLog.Read(output.Enqueue, exited); }
         DrainOutput();
         track.Tick(DateTime.UtcNow - lastProgressAt >= TimeSpan.FromSeconds(2) && completed < 100);
@@ -1568,10 +2139,8 @@ public sealed class SetupWindow : Form
             DateTime.UtcNow - workerExitedAt.Value < TimeSpan.FromSeconds(2)) { return; }
 
         DrainOutput();
-        var exitCode = worker.ExitCode;
         if (elevatedLog != null) { elevatedLog.Dispose(); elevatedLog = null; }
-        worker.Dispose();
-        worker = null;
+        ReleaseProcess(ref worker, ref workerStarted, true);
         track.Tick(false);
         if (runningMode == RunModes[mode.SelectedIndex]) { ranCurrentMode = true; }
         if (runningMode == "drivers") { driverPath = Path.Combine(runFolder, "drivers.tsv"); }
@@ -1584,6 +2153,8 @@ public sealed class SetupWindow : Form
         }
         if (exitCode == 0 && runningMode == "undo") { undoPath = null; undoDigest = null; }
         RestoreRunControls();
+        OfferReport();
+        ShowAppPicker(runningMode == "apps" && !workerStarted);
         if (exitCode == 0) {
             var message = runningMode == "undo" ? "Settings restored. Sign out to refresh Windows preferences." : "Setup complete";
             ShowProgress(100, message, "00:00:00 left");
@@ -1624,6 +2195,11 @@ public sealed class SetupWindow : Form
                 {
                     ShowProgress(value, match.Groups[3].Value, match.Groups[2].Value + " left");
                 }
+            }
+            else if (line.StartsWith("REPORT_COPY ", StringComparison.Ordinal))
+            {
+                userReportPath = line.Substring("REPORT_COPY ".Length).Trim();
+                status.SetText("Report saved to " + userReportPath, "Report saved to " + userReportPath, true);
             }
             else if (line.StartsWith(">>> ", StringComparison.Ordinal))
             {
@@ -1676,7 +2252,16 @@ public sealed class SetupWindow : Form
         var selectedMode = RunModes[mode.SelectedIndex];
         if (selectedMode == "apps")
         {
-            ChooseApps();
+            SaveAppSelection();
+            var ids = SelectedWingetIds();
+            if (ids.Length == 0 && !SpeccyChecked())
+            {
+                ShowAppPicker(false);
+                log.AppendText("No apps selected. App install was skipped." + Environment.NewLine);
+                ShowProgress(0, "No apps selected. App install was skipped.", "");
+                return;
+            }
+            StartSetup("apps", "", ids);
             return;
         }
         StartSetup(selectedMode, "");
@@ -1840,6 +2425,19 @@ public sealed class SetupWindow : Form
         }
     }
 
+    private void OfferReport()
+    {
+        if (reportOffered || string.IsNullOrEmpty(userReportPath)) { return; }
+        reportOffered = true;
+        reportPath = userReportPath;
+        report.Enabled = File.Exists(userReportPath);
+        status.SetText("Report saved to " + userReportPath, "Report saved to " + userReportPath, true);
+        var answer = MessageBox.Show(this,
+            "The report was saved to " + userReportPath + ". Open it now?",
+            "PC Ready Kit", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+        if (answer == DialogResult.Yes) { OpenReport(); }
+    }
+
     private void OpenReport()
     {
         OpenCommand(Path.Combine(Environment.SystemDirectory, "notepad.exe"), "\"" + reportPath + "\"");
@@ -1853,6 +2451,28 @@ public sealed class SetupWindow : Form
             log.AppendText(ex.Message + Environment.NewLine);
             status.SetText(ex.Message, ex.Message, true);
         }
+    }
+}
+
+internal static class CrashLog
+{
+    internal static void Write(Exception ex)
+    {
+        var detail = ex == null ? "Unknown error" : ex.ToString();
+        try
+        {
+            var path = Path.Combine(Path.GetTempPath(), "pc-ready-kit-error.log");
+            File.AppendAllText(path, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + Environment.NewLine + detail + Environment.NewLine);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        try
+        {
+            MessageBox.Show(
+                "PC Ready Kit hit a problem and stopped. The details were saved in pc-ready-kit-error.log in your temporary folder.",
+                "PC Ready Kit", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        catch (InvalidOperationException) { }
     }
 }
 

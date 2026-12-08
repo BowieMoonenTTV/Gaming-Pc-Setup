@@ -59,7 +59,7 @@ Full PC setup runs these steps, in this order:
 6. Windows privacy and preferences. See [Privacy controls](Privacy-Controls).
 7. Remove optional Windows apps. The names are `Microsoft.BingNews`, `Microsoft.BingWeather`, `Microsoft.Getstarted`, `Microsoft.MicrosoftSolitaireCollection`, and `Microsoft.WindowsFeedbackHub`. If you selected the Copilot tweak, it also includes `Microsoft.Copilot`. Removal uses `Remove-AppxPackage` for the current account. Packages marked non-removable are skipped. This does not remove provisioned packages for new accounts.
 8. Steam and Epic Games Launcher, through WinGet.
-9. OBS Studio, VLC, 7-Zip, HWiNFO, Speccy, and Malwarebytes, through WinGet.
+9. OBS Studio, VLC, 7-Zip, HWiNFO, and Malwarebytes, through WinGet. Speccy is not in this step.
 10. Final report. The report includes the issue count and the registry undo path when that file exists.
 
 ## Repair Windows

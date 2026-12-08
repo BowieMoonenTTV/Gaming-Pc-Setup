@@ -91,15 +91,26 @@ try {
     if ($_.Exception.Message -ne 'Choose one or more apps from the setup catalog.') { throw }
 }
 Remove-Item Env:GAMING_PC_SELECTED_APPS
-$env:GAMING_PC_SELECTED_APPS = 'NVAccess.NVDA;Bitwarden.Bitwarden;Tailscale.Tailscale;Piriform.Speccy'
+$env:GAMING_PC_SELECTED_APPS = 'NVAccess.NVDA;Bitwarden.Bitwarden;Tailscale.Tailscale'
 Install-SelectedApps
-if (($observed -join ';') -cne 'Piriform.Speccy;Bitwarden.Bitwarden;Tailscale.Tailscale;NVAccess.NVDA') {
+if (($observed -join ';') -cne 'Bitwarden.Bitwarden;Tailscale.Tailscale;NVAccess.NVDA') {
     throw "Optional apps were not kept in catalog order: $($observed -join ';')"
+}
+$env:GAMING_PC_SELECTED_APPS = 'Piriform.Speccy'
+try {
+    Install-SelectedApps
+    throw 'Speccy must not be a WinGet catalog app.'
+} catch {
+    if ($_.Exception.Message -ne 'Choose one or more apps from the setup catalog.') { throw }
 }
 Remove-Item Env:GAMING_PC_SELECTED_APPS
 $modes = Get-Content -LiteralPath (Join-Path $root 'src\RunModes.ps1') -Raw
 if ($modes -match 'NVAccess\.NVDA') { throw 'NVDA must stay opt-in and must not be installed by a setup mode.' }
-if ($modes -notmatch 'Piriform\.Speccy') { throw 'Speccy must stay in Full PC setup.' }
+if ($modes -match 'Piriform\.Speccy') { throw 'Speccy must not be installed by a setup mode.' }
+if (-not (Test-WinGetSuccess 1 'No applicable upgrade found. The package does not apply to your system.')) {
+    throw 'A no-applicable WinGet result must not be an error.'
+}
+if (Test-WinGetSuccess 5 'Install failed.') { throw 'A real WinGet failure was accepted.' }
 function Assert-RestorePointMode([string]$name, [bool]$expected) {
     $match = [regex]::Match($modes, "(?ms)^    '$([regex]::Escape($name))' \{.*?\r?\n    \}")
     if (-not $match.Success) { throw "Could not find mode $name." }
@@ -119,11 +130,41 @@ if ($bundle -notmatch "runMode -eq 'full'") { throw 'Console full setup should s
 Write-Host 'Catalog selection, opt-in apps, restore-point coverage and console default passed.'
 
 . (Join-Path $root 'src\RestorePoint.ps1')
+if (Test-CheckpointSupportsConfirm ([pscustomobject]@{ Parameters = @{} })) { throw 'Confirm must be omitted when unsupported.' }
+if (-not (Test-CheckpointSupportsConfirm ([pscustomobject]@{ Parameters = @{ Confirm = 'present' } }))) {
+    throw 'Confirm support was not detected.'
+}
+. (Join-Path $root 'src\HardwareInventory.ps1')
+if ((Get-PartRatedSpeed 'CMH64GX5M2D5600Z40') -ne 5600) { throw 'Could not read the rated speed from the part number.' }
+if ($null -ne (Get-PartRatedSpeed 'not-a-speed')) { throw 'An unknown part number should not invent a rated speed.' }
+$memoryNote = (Get-MemoryNotes @([pscustomobject]@{ PartNumber = 'CMH64GX5M2D5600Z40'; ConfiguredClockSpeed = 4800 })) -join ' '
+if ($memoryNote -notmatch 'Dual-channel' -or $memoryNote -notmatch 'EXPO or XMP') { throw $memoryNote }
+$driverLines = Get-DriverReportLines @(
+    [pscustomobject]@{ DeviceName = 'LIGHTSPEED Receiver'; DeviceClass = ''; DriverProviderName = ''; DriverVersion = ''; DriverDate = $null; IsSigned = $null }
+    [pscustomobject]@{ DeviceName = 'LIGHTSPEED Receiver'; DeviceClass = 'USB'; DriverProviderName = 'Logitech'; DriverVersion = '1.2.3'; DriverDate = '2024-01-01'; IsSigned = $true }
+    [pscustomobject]@{ DeviceName = 'RtkFilter0'; DeviceClass = ''; DriverProviderName = ''; DriverVersion = ''; DriverDate = $null; IsSigned = $null }
+)
+$driverText = $driverLines -join "`n"
+if ($driverText -notmatch 'Total drivers: 1' -or $driverText -match 'RtkFilter0' -or $driverText -notmatch '6/20/2006') {
+    throw "Driver summary was wrong. $driverText"
+}
+$passive = Test-DefenderPassiveNote ([pscustomobject]@{ AMRunningMode = 'Passive'; RealTimeProtectionEnabled = $false })
+if ($passive -notmatch 'passive mode') { throw 'Defender passive mode should be a note.' }
+if (Test-DefenderPassiveNote ([pscustomobject]@{ AMRunningMode = 'Normal'; RealTimeProtectionEnabled = $true })) {
+    throw 'Normal Defender status should not add a note.'
+}
+Remove-Item Env:GAMING_PC_SPECCY -ErrorAction SilentlyContinue
+function Invoke-WebRequest { throw 'Speccy was downloaded.' }
+function Start-Process { throw 'Speccy was launched.' }
+Install-OptionalSpeccy
 $restoreRoot = Join-Path ([IO.Path]::GetTempPath()) ('gaming-pc-restore-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $restoreRoot | Out-Null
 $script:report = Join-Path $restoreRoot 'report.txt'
 function Report($value) { Add-Content -LiteralPath $script:report -Value ($value | Out-String -Width 220) }
 $runMode = 'privacy'
+$script:recorded = New-Object System.Collections.Generic.List[string]
+function Record-Issue([string]$message) { $script:recorded.Add($message); Report "Needs attention - $message" }
+function Add-Note([string]$message) { Report "Note - $message" }
 try {
     function Checkpoint-Computer {
         param($Description, $RestorePointType, $Confirm, $WarningVariable, $WarningAction, $ErrorAction)
@@ -132,8 +173,8 @@ try {
     Set-Content -LiteralPath $script:report -Value ''
     New-SetupRestorePoint
     $text = Get-Content -LiteralPath $script:report -Raw
-    if ($text -notmatch 'System Protection is off' -or $text -notmatch 'Setup will continue') {
-        throw "Expected a System Protection skip. $text"
+    if ($text -notmatch 'System Protection is off' -or $text -notmatch 'Setup will continue' -or $script:recorded.Count -lt 1) {
+        throw "Expected a counted System Protection skip. $text"
     }
 
     function Checkpoint-Computer {
