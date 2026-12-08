@@ -47,8 +47,9 @@ function Get-MemoryNotes($modules) {
     }
     $slow = @($compared | Where-Object { $_.Configured -lt $_.Rated })
     if ($slow.Count -gt 0) {
-        $detail = ($slow | ForEach-Object { '{0} is running at {1} MT/s and the part number is rated {2}' -f $_.Part, $_.Configured, $_.Rated }) -join '; '
-        $notes.Add("Windows is running this memory below the part number rating ($detail). EXPO or XMP may be off in BIOS.")
+        $detail = ($slow | ForEach-Object { 'It is rated {0} and running at {1}.' -f $_.Rated, $_.Configured }) -join ' '
+        $notes.Add('This memory is running slower than the part number. ' + $detail)
+        $notes.Add('EXPO or XMP may be off in BIOS.')
     }
     return @($notes)
 }

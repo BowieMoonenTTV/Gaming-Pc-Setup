@@ -108,7 +108,7 @@ The checksum file on `main` lists `docs/screenshot.png`. The release asset is na
 - The engine list adds `src/RestorePoint.ps1` before `RunModes.ps1`.
 - `.gitattributes` marks `pc-ready-kit.bat` as `-text`.
 - The window compile also references `Accessibility.dll` from the .NET runtime directory. That reference is what lets the progress bar compile its accessible value.
-- The smoke test adds the opt-in app order, a check that NVDA is absent from automatic modes, restore-point skip and success cases with a stub, the console hardware default, the 12 point font, high contrast, and accessible names.
+- The smoke test adds the opt-in app order, a check that NVDA is absent from automatic modes, restore-point skip and success cases with a stub, the console hardware default, the 16 point font, text size, high contrast, and accessible names.
 
 The workflow adds a `checksums` job on `ubuntu-latest`. It copies `pc-ready-kit.bat` and `SHA256SUMS.txt` into a staging folder, copies `docs/screenshot.png` to `screenshot.png` in that folder, and runs `sha256sum --check`. The publish job uses the same staging layout.
 

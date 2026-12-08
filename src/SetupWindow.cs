@@ -9,6 +9,7 @@ using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -106,6 +107,13 @@ public sealed class SetupWindow : Form
     private readonly Panel appPicker = new Panel();
     private readonly CheckedListBox appList = new CheckedListBox();
     private readonly ComboBox appGroup = new ComboBox();
+    private readonly ComboBox textSize = new ComboBox();
+    private readonly Label titleLabel = new Label();
+    private Panel scrollHost;
+    private TableLayoutPanel content;
+    private int appRowIndex;
+    private float bodySize = 16F;
+    private bool placing;
     private readonly CheckBox protectBox = new CheckBox();
     private readonly List<string> pickerIds = new List<string>();
     private readonly List<string> pickerGroups = new List<string>();
@@ -124,8 +132,12 @@ public sealed class SetupWindow : Form
     private DateTime lastProgressAt;
     private DateTime? workerExitedAt;
 
+    [DllImport("user32.dll")]
+    private static extern bool SetProcessDpiAwarenessContext(IntPtr dpiContext);
+
     public static void Run(string batchPath, string powershellPath, string bundleDigest)
     {
+        try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch (Exception) { }
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
@@ -145,104 +157,84 @@ public sealed class SetupWindow : Form
         this.bundleDigest = bundleDigest;
         track = new ProgressTrack(teal, indigo);
         SuspendLayout();
-        AutoScaleMode = AutoScaleMode.None;
-        Font = new Font("Segoe UI", 12F);
-        AutoScaleDimensions = new SizeF(96F, 96F);
         AutoScaleMode = AutoScaleMode.Dpi;
+        Font = new Font("Segoe UI", bodySize);
         Text = "PC Ready Kit";
         AccessibleName = "PC Ready Kit";
         AccessibleDescription = "Set up. Tune up. Game on. by COGI Industries. Gaming PC setup and repair for Windows.";
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(960, 680);
+        MinimumSize = new Size(880, 640);
         ForeColor = ink;
         BackColor = background;
-
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Tag = "plain" };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 112F));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 156F));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 132F));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 92F));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 112F));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-        Controls.Add(layout);
+        scrollHost = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Tag = "plain" };
+        Controls.Add(scrollHost);
+        content = new TableLayoutPanel {
+            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1, RowCount = 9, Tag = "plain", Margin = Padding.Empty
+        };
+        content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        for (var row = 0; row < 9; row++) { content.RowStyles.Add(new RowStyle(SizeType.AutoSize)); }
+        appRowIndex = 4;
+        scrollHost.Controls.Add(content);
+        scrollHost.Resize += delegate { PlaceContent(); };
 
         var header = new TableLayoutPanel {
-            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = Padding.Empty,
-            Padding = new Padding(16, 6, 16, 2), BackColor = indigo, Tag = "header"
+            AutoSize = true, ColumnCount = 1, RowCount = 4, Margin = new Padding(12, 8, 12, 4),
+            Padding = new Padding(8, 4, 8, 4), BackColor = indigo, Tag = "header", Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
         };
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-        header.RowStyles.Add(new RowStyle(SizeType.Percent, 34F));
-        header.RowStyles.Add(new RowStyle(SizeType.Percent, 22F));
-        header.RowStyles.Add(new RowStyle(SizeType.Percent, 22F));
-        header.RowStyles.Add(new RowStyle(SizeType.Percent, 22F));
-        header.Controls.Add(new Label {
-            Text = "PC Ready Kit", Dock = DockStyle.Fill, Margin = Padding.Empty,
-            ForeColor = ink, Font = new Font(Font.FontFamily, 20F, FontStyle.Bold),
-            AccessibleName = "PC Ready Kit"
-        }, 0, 0);
-        header.Controls.Add(new Label {
-            Text = "Set up. Tune up. Game on.", Dock = DockStyle.Fill, Margin = Padding.Empty,
-            ForeColor = muted, Tag = "muted", AccessibleName = "Set up. Tune up. Game on."
-        }, 0, 1);
-        header.Controls.Add(new Label {
-            Text = "by COGI Industries", Dock = DockStyle.Fill, Margin = Padding.Empty,
-            ForeColor = muted, Tag = "muted", AccessibleName = "by COGI Industries"
-        }, 0, 2);
-        header.Controls.Add(new Label {
-            Text = "Gaming PC setup and repair for Windows", Dock = DockStyle.Fill, Margin = Padding.Empty,
-            ForeColor = muted, Tag = "muted", AccessibleName = "Gaming PC setup and repair for Windows"
-        }, 0, 3);
-        layout.Controls.Add(header, 0, 0);
+        for (var h = 0; h < 4; h++) { header.RowStyles.Add(new RowStyle(SizeType.AutoSize)); }
+        titleLabel.Text = "PC Ready Kit";
+        titleLabel.AutoSize = true;
+        titleLabel.Margin = new Padding(0, 0, 0, 2);
+        titleLabel.Font = new Font(Font.FontFamily, bodySize + 10F, FontStyle.Bold);
+        titleLabel.AccessibleName = "PC Ready Kit";
+        header.Controls.Add(titleLabel, 0, 0);
+        header.Controls.Add(WrapLabel("Set up. Tune up. Game on.", "muted"), 0, 1);
+        header.Controls.Add(WrapLabel("by COGI Industries", "muted"), 0, 2);
+        header.Controls.Add(WrapLabel("Gaming PC setup and repair for Windows", "muted"), 0, 3);
+        content.Controls.Add(header, 0, 0);
 
         var dashboard = new TableLayoutPanel {
-            Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2,
-            Margin = new Padding(12, 8, 12, 4), Padding = new Padding(10, 6, 8, 4),
-            BackColor = card, Tag = "card"
+            AutoSize = true, ColumnCount = 1, RowCount = 2,
+            Margin = new Padding(12, 8, 12, 4), Padding = new Padding(10, 6, 8, 6),
+            BackColor = card, Tag = "card", Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
         };
         dashboard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-        dashboard.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 300F));
-        dashboard.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-        dashboard.RowStyles.Add(new RowStyle(SizeType.Absolute, 52F));
-        pcSpecs.Dock = DockStyle.Fill;
-        pcSpecs.AutoEllipsis = true;
+        dashboard.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        dashboard.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        pcSpecs.AutoSize = true;
+        pcSpecs.AutoEllipsis = false;
+        pcSpecs.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         pcSpecs.AccessibleDescription = "CPU, graphics, motherboard and memory reported by Windows.";
         pcSpecs.SetText("Reading Windows hardware information...", "Reading Windows hardware information...", false);
         dashboard.Controls.Add(pcSpecs, 0, 0);
+        var sensorRow = new FlowLayoutPanel {
+            AutoSize = true, WrapContents = true, Margin = new Padding(0, 6, 0, 0), Tag = "card"
+        };
         temperatures.Tag = "accent";
-        temperatures.Dock = DockStyle.Fill;
+        temperatures.AutoSize = true;
         temperatures.AutoEllipsis = false;
-        temperatures.AutoSize = false;
+        temperatures.Margin = new Padding(0, 6, 12, 0);
         temperatures.AccessibleDescription = "CPU and GPU temperatures when a sensor feed is connected.";
         temperatures.SetText(sensorHelp, sensorHelp, false);
-        dashboard.Controls.Add(temperatures, 1, 0);
-        var sensorButtons = new FlowLayoutPanel {
-            Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty, Tag = "card"
-        };
-        sensorButtons.Controls.Add(AddButton(sensors, "Install / connect &HWiNFO", "Install or connect HWiNFO",
+        sensorRow.Controls.Add(temperatures);
+        sensorRow.Controls.Add(AddButton(sensors, "Install / connect &HWiNFO", "Install or connect HWiNFO",
             "Installs HWiNFO if needed and reads its shared memory sensor feed.", ConnectMonitor));
-        sensorButtons.Controls.Add(AddButton(csv, "Use CS&V log", "Use CSV log",
+        sensorRow.Controls.Add(AddButton(csv, "Use CS&V log", "Use CSV log",
             "Reads temperatures from an HWiNFO CSV log on a local drive.", ConnectSensors));
         sensors.TabIndex = 0;
         csv.TabIndex = 1;
-        dashboard.Controls.Add(sensorButtons, 0, 1);
-        dashboard.SetColumnSpan(sensorButtons, 2);
-        layout.Controls.Add(dashboard, 0, 1);
+        dashboard.Controls.Add(sensorRow, 0, 1);
+        content.Controls.Add(dashboard, 0, 1);
 
-        var modePanel = new TableLayoutPanel {
-            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2,
-            Padding = new Padding(12, 0, 12, 0), Margin = Padding.Empty, Tag = "plain"
-        };
-        modePanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-        modePanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 96F));
-        modePanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
         var actionRow = new FlowLayoutPanel {
-            Dock = DockStyle.Fill, WrapContents = true, Margin = Padding.Empty,
+            AutoSize = true, WrapContents = true, Margin = new Padding(12, 8, 12, 0),
             Padding = new Padding(0, 4, 0, 0)
         };
         var modeLabel = new Label {
-            Text = "Run &mode", AutoSize = false, Size = new Size(112, 36),
-            Margin = new Padding(0, 8, 6, 0), TextAlign = ContentAlignment.MiddleLeft,
+            Text = "Run &mode", AutoSize = true,
+            Margin = new Padding(0, 10, 8, 0), TextAlign = ContentAlignment.MiddleLeft,
             UseMnemonic = true, TabIndex = 2
         };
         actionRow.Controls.Add(modeLabel);
@@ -264,51 +256,78 @@ public sealed class SetupWindow : Form
         actionRow.Controls.Add(AddButton(contrast, "Hi&gh contrast", "High contrast",
             "Switches this window to high contrast black, white and yellow.", ToggleContrast));
         contrast.TabIndex = 6;
-        modePanel.Controls.Add(actionRow, 0, 0);
-        modeDetail.Dock = DockStyle.Fill;
+        textSize.DropDownStyle = ComboBoxStyle.DropDownList;
+        textSize.AccessibleName = "Text size";
+        textSize.AccessibleDescription = "Makes the window text larger. Standard is 16 point.";
+        textSize.TabIndex = 7;
+        textSize.Width = 180;
+        textSize.Margin = new Padding(0, 6, 8, 0);
+        textSize.Items.AddRange(new object[] { "Text 16", "Text 20", "Text 24" });
+        textSize.SelectedIndex = 0;
+        actionRow.Controls.Add(textSize);
+        content.Controls.Add(actionRow, 0, 2);
+        modeDetail.AutoSize = true;
+        modeDetail.AutoEllipsis = false;
+        modeDetail.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+        modeDetail.Margin = new Padding(12, 4, 12, 4);
         modeDetail.Tag = "muted";
-        modeDetail.AutoEllipsis = true;
+        modeDetail.MaximumSize = new Size(1160, 0);
         modeDetail.AccessibleDescription = "What the selected run mode does.";
-        modePanel.Controls.Add(modeDetail, 0, 1);
-        layout.Controls.Add(modePanel, 0, 2);
+        content.Controls.Add(modeDetail, 0, 3);
+
+        BuildAppPicker();
+        appPicker.Margin = new Padding(12, 4, 12, 4);
+        appPicker.Visible = false;
+        content.Controls.Add(appPicker, 0, 4);
+
+        protectBox.Text = "Turn on System Protection for C: if it is off";
+        protectBox.AutoSize = true;
+        protectBox.Margin = new Padding(12, 4, 12, 4);
+        protectBox.AccessibleName = "Turn on System Protection for drive C if it is off";
+        protectBox.AccessibleDescription = "Unchecked. When checked, a setup that changes this PC may turn System Protection on for drive C before creating a restore point.";
+        protectBox.TabIndex = 17;
+        content.Controls.Add(protectBox, 0, 5);
 
         var progressCard = new TableLayoutPanel {
-            Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3,
+            AutoSize = true, ColumnCount = 2, RowCount = 3,
             Margin = new Padding(12, 4, 12, 4), Padding = new Padding(10, 4, 10, 4),
-            BackColor = card, Tag = "card"
+            BackColor = card, Tag = "card", Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
         };
         progressCard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42F));
         progressCard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58F));
-        progressCard.RowStyles.Add(new RowStyle(SizeType.Absolute, 32F));
+        progressCard.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         progressCard.RowStyles.Add(new RowStyle(SizeType.Absolute, 22F));
-        progressCard.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-        percent.Dock = DockStyle.Fill;
-        percent.Font = new Font(Font.FontFamily, 16F, FontStyle.Bold);
+        progressCard.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        percent.AutoSize = true;
+        percent.Font = new Font(Font.FontFamily, bodySize, FontStyle.Bold);
         percent.Tag = "accent";
         percent.AccessibleDescription = "Setup progress percent";
+        eta.AutoSize = true;
         eta.Dock = DockStyle.Fill;
         eta.Tag = "muted";
         eta.TextAlign = ContentAlignment.MiddleRight;
         eta.AccessibleDescription = "Estimated time remaining";
-        status.Dock = DockStyle.Fill;
-        status.TextAlign = ContentAlignment.MiddleLeft;
-        status.AutoEllipsis = true;
+        status.AutoSize = true;
+        status.AutoEllipsis = false;
+        status.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+        status.MaximumSize = new Size(1160, 0);
         status.AccessibleRole = AccessibleRole.StatusBar;
         status.AccessibleDescription = "Current setup status. Screen readers are notified when this changes.";
         track.Dock = DockStyle.Fill;
+        track.Height = 22;
         track.Margin = Padding.Empty;
-        track.TabIndex = 7;
+        track.TabIndex = 8;
         progressCard.Controls.Add(percent, 0, 0);
         progressCard.Controls.Add(eta, 1, 0);
         progressCard.Controls.Add(track, 0, 1);
         progressCard.SetColumnSpan(track, 2);
         progressCard.Controls.Add(status, 0, 2);
         progressCard.SetColumnSpan(status, 2);
-        layout.Controls.Add(progressCard, 0, 3);
+        content.Controls.Add(progressCard, 0, 6);
 
         var buttons = new FlowLayoutPanel {
-            Dock = DockStyle.Fill, WrapContents = true, AutoScroll = true,
-            Padding = new Padding(12, 4, 8, 4), Margin = Padding.Empty
+            AutoSize = true, WrapContents = true, AutoScroll = false,
+            Padding = new Padding(12, 4, 8, 4), Margin = new Padding(0, 4, 0, 4)
         };
         AddButton(start, "&Run", "Run", "Runs the selected mode.", RunSelectedMode);
         start.TabIndex = 8;
@@ -332,41 +351,22 @@ public sealed class SetupWindow : Form
             "Opens " + GrokBotDownload + " in the browser. Setup does not install Grok Bot.", OpenGrokBot);
         grok.TabIndex = 14;
         buttons.Controls.AddRange(new Control[] { start, report, review, undo, updates, controllers, grok });
-        layout.Controls.Add(buttons, 0, 4);
+        content.Controls.Add(buttons, 0, 7);
 
-        BuildAppPicker();
-        var workArea = new TableLayoutPanel {
-            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2,
-            Margin = new Padding(12, 0, 12, 8)
-        };
-        workArea.RowStyles.Add(new RowStyle(SizeType.Absolute, 44F));
-        workArea.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-        protectBox.Text = "Turn on System Protection for C: if it is off";
-        protectBox.Dock = DockStyle.Fill;
-        protectBox.AccessibleName = "Turn on System Protection for drive C if it is off";
-        protectBox.AccessibleDescription = "Unchecked. When checked, a setup that changes this PC may turn System Protection on for drive C before creating a restore point.";
-        protectBox.TabIndex = 16;
-        workArea.Controls.Add(protectBox, 0, 0);
-        var body = new Panel { Dock = DockStyle.Fill };
-        log.Dock = DockStyle.Fill;
-        log.Margin = Padding.Empty;
+        log.Height = 180;
+        log.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+        log.Margin = new Padding(12, 4, 12, 12);
         log.ReadOnly = true;
         log.DetectUrls = false;
         log.BorderStyle = BorderStyle.None;
         log.BackColor = card;
         log.ForeColor = ink;
-        log.Font = new Font("Consolas", 12F);
         log.ScrollBars = RichTextBoxScrollBars.Vertical;
         log.AccessibleName = "Setup log";
         log.AccessibleDescription = "Setup output. Move here to read lines written during a run.";
-        log.TabIndex = 15;
+        log.TabIndex = 18;
         log.TabStop = true;
-        appPicker.Dock = DockStyle.Fill;
-        appPicker.Visible = false;
-        body.Controls.Add(log);
-        body.Controls.Add(appPicker);
-        workArea.Controls.Add(body, 0, 1);
-        layout.Controls.Add(workArea, 0, 5);
+        content.Controls.Add(log, 0, 8);
 
         mode.SelectedIndexChanged += delegate {
             if (mode.SelectedIndex < 0) { return; }
@@ -398,9 +398,62 @@ public sealed class SetupWindow : Form
         SystemEvents.UserPreferenceChanged += SystemPreferenceChanged;
         log.Text = "Choose a run mode and click Run.";
         ShowProgress(0, "Waiting to start", "");
-        MinimumSize = SizeFromClientSize(ClientSize);
+        ApplyTextSize();
         ResumeLayout(true);
         ApplyTheme();
+        var screen = Screen.PrimaryScreen;
+        if (screen != null) { Bounds = screen.WorkingArea; }
+        else { ClientSize = new Size(1024, 768); }
+        PlaceContent();
+    }
+
+    private void PlaceContent()
+    {
+        if (placing || content == null || scrollHost == null) { return; }
+        placing = true;
+        try { PlaceContentCore(); }
+        finally { placing = false; }
+    }
+
+    private void PlaceContentCore()
+    {
+        var width = Math.Max(320, Math.Min(1200, scrollHost.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 8));
+        content.MinimumSize = new Size(width, 0);
+        content.MaximumSize = new Size(width, 0);
+        content.Width = width;
+        content.Left = Math.Max(0, (scrollHost.ClientSize.Width - width) / 2);
+        var textWidth = Math.Max(200, width - 48);
+        pcSpecs.MaximumSize = new Size(textWidth, 0);
+        modeDetail.MaximumSize = new Size(Math.Max(200, width - 36), 0);
+        status.MaximumSize = new Size(textWidth, 0);
+        temperatures.MaximumSize = new Size(Math.Max(160, width - 80), 0);
+        ResizeAppList();
+        content.PerformLayout();
+        scrollHost.AutoScrollMinSize = new Size(0, content.Bottom + 12);
+    }
+
+    private Label WrapLabel(string text, string tag)
+    {
+        return new Label {
+            Text = text, AutoSize = true, AutoEllipsis = false,
+            MaximumSize = new Size(1160, 0), Tag = tag, AccessibleName = text, Margin = new Padding(0, 1, 0, 1)
+        };
+    }
+
+    private void ApplyTextSize()
+    {
+        var selected = textSize.SelectedItem as string;
+        var size = 16F;
+        if (selected == "Text 20") { size = 20F; }
+        else if (selected == "Text 24") { size = 24F; }
+        bodySize = size;
+        Font = new Font("Segoe UI", size);
+        titleLabel.Font = new Font(Font.FontFamily, size + 10F, FontStyle.Bold);
+        percent.Font = new Font(Font.FontFamily, size, FontStyle.Bold);
+        log.Font = new Font("Consolas", Math.Max(12F, size - 2F));
+        ResizeAppList();
+        PlaceContent();
+        SaveAppSelection();
     }
 
     protected override void Dispose(bool disposing)
@@ -536,6 +589,11 @@ public sealed class SetupWindow : Form
                 child.BackColor = card;
                 child.ForeColor = ink;
             }
+            else if (child is CheckBox)
+            {
+                child.ForeColor = ink;
+                child.BackColor = Color.Transparent;
+            }
             else if (child is Label)
             {
                 child.BackColor = Color.Transparent;
@@ -652,13 +710,16 @@ public sealed class SetupWindow : Form
             new[] { "Media and tools", "7-Zip", "7zip.7zip" },
             new[] { "Media and tools", "HWiNFO", "REALiX.HWiNFO" },
             new[] { "Media and tools", "Malwarebytes", "Malwarebytes.Malwarebytes" },
-            new[] { "Optional", "Optional: download Speccy (Piriform) for a detailed hardware view", "speccy" },
+            new[] { "Optional", "Speccy (Piriform) for a detailed hardware view", "speccy" },
             new[] { "Optional", "Bitwarden", "Bitwarden.Bitwarden" },
             new[] { "Optional", "Tailscale", "Tailscale.Tailscale" },
             new[] { "Optional", "NVDA", "NVAccess.NVDA" }
         };
         appPicker.BackColor = card;
-        appList.Dock = DockStyle.Fill;
+        appPicker.AutoScroll = true;
+        appPicker.MaximumSize = new Size(1160, 320);
+        appPicker.Padding = new Padding(8);
+        appList.Dock = DockStyle.None;
         appList.CheckOnClick = true;
         appList.IntegralHeight = false;
         appList.BackColor = card;
@@ -675,40 +736,74 @@ public sealed class SetupWindow : Form
             pickerIds.Add(options[i][2]);
         }
         appGroup.DropDownStyle = ComboBoxStyle.DropDownList;
-        appGroup.AccessibleName = "App group";
-        appGroup.AccessibleDescription = "Choose a group, then select all in that group.";
+        appGroup.AccessibleName = "Select all in";
+        appGroup.AccessibleDescription = "Choose a group. The button next to this checks every app in that group. The list below already shows the group name on each app.";
         appGroup.TabIndex = 21;
         appGroup.Width = 180;
         foreach (var name in seen) { appGroup.Items.Add(name); }
         if (appGroup.Items.Count > 0) { appGroup.SelectedIndex = 0; }
-        var tools = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 48, WrapContents = false };
-        var selectGroup = AddButton(new Button(), "Select all in &group", "Select all in group",
-            "Checks every app in the selected group.", SelectAppGroup);
+        var tools = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = Padding.Empty };
+        var selectLabel = new Label {
+            Text = "Select all in", AutoSize = true, Margin = new Padding(0, 10, 6, 0),
+            AccessibleName = "Select all in"
+        };
+        var selectGroup = AddButton(new Button(), "Select &these", "Select all in the chosen group",
+            "Checks every app in the group named in Select all in.", SelectAppGroup);
         selectGroup.TabIndex = 22;
         var clear = AddButton(new Button(), "Clear &all", "Clear all",
             "Unchecks every app.", ClearApps);
         clear.TabIndex = 23;
+        tools.Controls.Add(selectLabel);
         tools.Controls.Add(appGroup);
         tools.Controls.Add(selectGroup);
         tools.Controls.Add(clear);
         var help = new Label {
             Text = "Choose apps. Nothing is checked until you check it.",
-            Dock = DockStyle.Top, Height = 28, ForeColor = muted
+            AutoSize = true, AutoEllipsis = false, MaximumSize = new Size(1100, 0), ForeColor = muted, Tag = "muted"
         };
-        appPicker.Controls.Add(appList);
-        appPicker.Controls.Add(tools);
         appPicker.Controls.Add(help);
+        appPicker.Controls.Add(tools);
+        appPicker.Controls.Add(appList);
+        ResizeAppList();
         LoadAppSelection();
+        textSize.SelectedIndexChanged += delegate { ApplyTextSize(); };
         appList.ItemCheck += delegate {
             if (IsHandleCreated) { BeginInvoke(new Action(SaveAppSelection)); }
         };
     }
 
+    private void ResizeAppList()
+    {
+        if (appList.Items.Count == 0 || appPicker.Controls.Count < 3) { return; }
+        var width = Math.Max(280, appPicker.Width - appPicker.Padding.Horizontal);
+        if (content != null && content.Width > 80) { width = Math.Max(280, content.Width - 48); }
+        var help = appPicker.Controls[0];
+        var tools = appPicker.Controls[1];
+        help.MaximumSize = new Size(width, 0);
+        help.Location = new Point(8, 8);
+        help.PerformLayout();
+        tools.MaximumSize = new Size(width, 0);
+        tools.Width = width;
+        tools.PerformLayout();
+        tools.Location = new Point(8, help.Bottom + 6);
+        var row = Font.Height + 10;
+        var full = Math.Max(row * 4, appList.Items.Count * row + 8);
+        appList.IntegralHeight = false;
+        appList.Location = new Point(8, tools.Bottom + 6);
+        appList.Size = new Size(width, Math.Min(240, full));
+        var wanted = appList.Bottom + 12;
+        appPicker.Size = new Size(width + 16, Math.Min(320, wanted));
+    }
+
     private void ShowAppPicker(bool show)
     {
         appPicker.Visible = show;
-        log.Visible = !show;
-        if (show) { appPicker.BringToFront(); }
+        appPicker.Margin = show ? new Padding(12, 4, 12, 4) : Padding.Empty;
+        if (content == null || appRowIndex < 0 || appRowIndex >= content.RowStyles.Count) { return; }
+        content.RowStyles[appRowIndex].SizeType = show ? SizeType.AutoSize : SizeType.Absolute;
+        content.RowStyles[appRowIndex].Height = 0;
+        if (show) { ResizeAppList(); }
+        PlaceContent();
     }
 
     private void SelectAppGroup()
@@ -750,7 +845,8 @@ public sealed class SetupWindow : Form
                 builder.Append('"').Append(pickerIds[i]).Append('"');
             }
             builder.Append("],\"speccy\":").Append(SpeccyChecked() ? "true" : "false");
-            builder.Append(",\"protect\":").Append(protectBox.Checked ? "true" : "false").Append('}');
+            builder.Append(",\"protect\":").Append(protectBox.Checked ? "true" : "false");
+            builder.Append(",\"size\":").Append(((int)bodySize).ToString()).Append('}');
             File.WriteAllText(SelectionFolder(), builder.ToString());
         }
         catch (IOException) { }
@@ -776,6 +872,8 @@ public sealed class SetupWindow : Form
                 }
             }
             protectBox.Checked = json.IndexOf("\"protect\":true", StringComparison.Ordinal) >= 0;
+            if (json.IndexOf("\"size\":24", StringComparison.Ordinal) >= 0) { textSize.SelectedIndex = 2; bodySize = 24F; }
+            else if (json.IndexOf("\"size\":20", StringComparison.Ordinal) >= 0) { textSize.SelectedIndex = 1; bodySize = 20F; }
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }

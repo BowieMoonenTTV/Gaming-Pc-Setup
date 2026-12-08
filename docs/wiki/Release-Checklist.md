@@ -68,6 +68,6 @@ These items are absent from the workflow. Do not treat them as done.
 - The repository condition is `BowieMoonenTTV/PC-Ready-Kit`.
 - A commit message can no longer publish. Only a manual run on `main`, with the publish input turned on, can start the publish job.
 - The release title string in the workflow is "PC Ready Kit v0.1.0 Preview".
-- The smoke test adds opt-in app order, the NVDA opt-in check, stubbed restore-point results, the console hardware default, the 12 point font, high contrast, and accessible names.
+- The smoke test adds opt-in app order, the NVDA opt-in check, stubbed restore-point results, the console hardware default, the 16 point font, text size, high contrast, and accessible names.
 
 The pull request does not add a code-signing step. It does not add a live NVDA test, a live restore point, or a live driver install. Its own description says those still need a hands-on Windows PC.

@@ -51,6 +51,12 @@ jobs:
           $tested = Get-Content -LiteralPath $matrix -TotalCount 1
           Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "tested_on=$tested" -Encoding UTF8
           Get-Content -LiteralPath $matrix | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding UTF8
+      - name: Upload layout screenshots
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: layout-screenshots
+          path: ${{ runner.temp }}/layout-shots
+          if-no-files-found: error
 
   # A commit message must not publish. Only a manual run on main, with the
   # publish_preview input turned on, can create the preview release.

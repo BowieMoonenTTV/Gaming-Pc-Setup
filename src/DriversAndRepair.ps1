@@ -112,15 +112,20 @@ function Save-DeviceOverview {
     $modules = @(Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue)
     $clocks = @($modules | ForEach-Object { $_.ConfiguredClockSpeed } | Where-Object { $_ -gt 0 } | Sort-Object -Unique)
     $moduleSpeeds = @($modules | ForEach-Object { $_.Speed } | Where-Object { $_ -gt 0 } | Sort-Object -Unique)
-    $configured = if ($clocks.Count) { 'Configured ' + ($clocks -join ' / ') } else { 'Configured speed unavailable' }
-    $reported = if ($moduleSpeeds.Count) { 'module-reported ' + ($moduleSpeeds -join ' / ') } else { 'module speed unavailable' }
+    $configured = if ($clocks.Count) { 'Configured at ' + ($clocks -join ' and ') + '.' } else { 'Configured speed is unavailable.' }
+    $reported = if ($moduleSpeeds.Count) { 'The module reports ' + ($moduleSpeeds -join ' and ') + '.' } else { 'The module speed is unavailable.' }
     $memoryNotes = @(Get-MemoryNotes $modules)
-    Set-Content -LiteralPath (Join-Path $folder 'overview.txt') -Encoding UTF8 -Value (@(
-        "PC  $($pc.Manufacturer) $($pc.Model)   |   Board  $board"
+    $lines = @(
+        "PC  $($pc.Manufacturer) $($pc.Model)"
+        "Board  $board"
         "CPU  $cpu"
         "GPU  $gpu"
-        ('RAM  {0:N1} GB reported by Windows   |   {1}   |   {2}' -f ($pc.TotalPhysicalMemory/1GB),$configured,$reported)
-    ) + $memoryNotes)
+        ('RAM  {0:N1} GB reported by Windows.' -f ($pc.TotalPhysicalMemory/1GB))
+        $configured
+        $reported
+    )
+    if ($memoryNotes.Count -gt 0) { $lines += @('') + $memoryNotes }
+    Set-Content -LiteralPath (Join-Path $folder 'overview.txt') -Encoding UTF8 -Value $lines
 }
 
 function Restore-RegistryBackup {
