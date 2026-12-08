@@ -65,7 +65,7 @@ public static class WindowSmoke
             var mode = (ComboBox)Field("mode").GetValue(form);
             var start = (Button)Field("start").GetValue(form);
             Require(start.Text == "&Run", "The first run should be labeled Run.");
-            Require(form.Font.SizeInPoints >= 15.5f, "Main font should be at least 16pt.");
+            Require(form.Font.SizeInPoints + 0.6f >= 16f * form.DeviceDpi / 96f, "Main font should be 16pt scaled by the monitor DPI.");
             Field("ranCurrentMode").SetValue(form, true);
             typeof(SetupWindow).GetMethod("RestoreRunControls",
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(form, null);
@@ -246,6 +246,7 @@ public static class WindowSmoke
             var seen = 0;
             RequireOnScreen(form, ref seen);
             Require(seen >= 8, "Expected the main buttons to be laid out on screen.");
+            RequireNoOverlap(form);
             CaptureLayouts(form);
         }
         finally
@@ -271,8 +272,6 @@ public static class WindowSmoke
         var specs = (Label)Field("pcSpecs").GetValue(form);
         var detail = (Label)Field("modeDetail").GetValue(form);
         var temps = (Label)Field("temperatures").GetValue(form);
-        var place = typeof(SetupWindow).GetMethod("PlaceContent",
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
         mode.SelectedItem = "Choose apps";
         specs.Text =
             "PC  Sample desktop\nBoard  Sample B650\nCPU  AMD Ryzen 7 7800X3D\nGPU  AMD Radeon RX 9070 XT\nRAM  31.2 GB reported by Windows.\nConfigured at 4800.\nThe module reports 5600.\n\nOne memory module is installed. Dual-channel mode needs two matching modules.\nThis memory is running slower than the part number. It is rated 5600 and running at 4800.\nEXPO or XMP may be off in BIOS.";
@@ -284,68 +283,132 @@ public static class WindowSmoke
             Require(item == null || item.IndexOf("Optional: Optional", StringComparison.Ordinal) < 0,
                 "Speccy should not repeat Optional. " + item);
         }
-        form.WindowState = FormWindowState.Normal;
-        place.Invoke(form, null);
-        Application.DoEvents();
-        AssertLayout(form, host, content, picker, list, specs, detail, temps);
         var folder = Environment.GetEnvironmentVariable("PC_READY_LAYOUT_DIR");
         if (!string.IsNullOrEmpty(folder)) { Directory.CreateDirectory(folder); }
-        var work = Screen.FromControl(form).WorkingArea;
         var sizes = new[] { new Size(950, 720), new Size(1024, 768), new Size(1920, 1080), new Size(3440, 1440) };
-        var narrow = false;
-        var wide = false;
-        SaveShot(form, folder, "opening-" + form.ClientSize.Width + "x" + form.ClientSize.Height);
-        if (form.ClientSize.Width <= 1100) { narrow = true; }
-        if (form.ClientSize.Width >= 1600) { wide = true; }
+        var sawNarrow = false;
+        var sawWide = false;
         foreach (var size in sizes)
         {
-            form.WindowState = FormWindowState.Normal;
-            form.ClientSize = size;
-            Application.DoEvents();
-            place.Invoke(form, null);
-            Application.DoEvents();
-            var stuck = Math.Abs(form.ClientSize.Width - size.Width) <= 80 && Math.Abs(form.ClientSize.Height - size.Height) <= 120;
-            if (!stuck) { continue; }
-            AssertLayout(form, host, content, picker, list, specs, detail, temps);
-            SaveShot(form, folder, form.ClientSize.Width + "x" + form.ClientSize.Height);
-            if (form.ClientSize.Width <= 1100) { narrow = true; }
-            if (form.ClientSize.Width >= 1600) { wide = true; }
+            LayoutAt(form, size);
+            AssertLayout(form, host, content, picker, list, specs, detail, temps, size);
+            SaveShot(form, host, folder, size.Width + "x" + size.Height, size);
+            if (size.Width < 1600) { sawNarrow = true; }
+            if (size.Width >= 1600) { sawWide = true; }
         }
-        Require(narrow, "Expected a layout check at about 1024x768. Working area " + work.Width + "x" + work.Height);
-        if (work.Width >= 1800) { Require(wide, "Expected a layout check at about 1920x1080."); }
+        Require(sawNarrow, "Expected a layout check at 950x720.");
+        Require(sawWide, "Expected a layout check at 3440x1440.");
         var textSize = (ComboBox)Field("textSize").GetValue(form);
         textSize.SelectedIndex = 2;
-        Application.DoEvents();
-        place.Invoke(form, null);
-        Require(form.Font.SizeInPoints >= 23.5f, "Text 24 should change the window font.");
-        AssertLayout(form, host, content, picker, list, specs, detail, temps);
-        SaveShot(form, folder, "text-24");
+        LayoutAt(form, new Size(3440, 1440));
+        Require(form.Font.SizeInPoints + 0.6f >= 24f * form.DeviceDpi / 96f, "Text 24 should scale the window font with DPI.");
+        AssertLayout(form, host, content, picker, list, specs, detail, temps, new Size(3440, 1440));
+        SaveShot(form, host, folder, "text-24", new Size(3440, 1440));
         textSize.SelectedIndex = 0;
+        LayoutAt(form, new Size(1920, 1080));
         var toggle = typeof(SetupWindow).GetMethod("ToggleContrast",
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
         toggle.Invoke(form, null);
-        SaveShot(form, folder, "high-contrast");
+        SaveShot(form, host, folder, "high-contrast", new Size(1920, 1080));
         toggle.Invoke(form, null);
+        form.UseWindowSize();
+    }
+
+    private static void LayoutAt(SetupWindow form, Size size)
+    {
+        form.WindowState = FormWindowState.Normal;
+        form.MaximumSize = Size.Empty;
+        form.MinimumSize = new Size(640, 480);
+        form.StartPosition = FormStartPosition.Manual;
+        form.Location = new Point(0, 0);
+        form.UseLayoutSize(size.Width, size.Height);
+        Application.DoEvents();
+        var host = (Control)Field("scrollHost").GetValue(form);
+        Require(host.Width == size.Width && host.Height == size.Height,
+            "Layout surface should be " + size.Width + "x" + size.Height + " but is " + host.Width + "x" + host.Height + ".");
     }
 
     private static void AssertLayout(SetupWindow form, Panel host, Control content, Control picker,
-        CheckedListBox list, Label specs, Label detail, Label temps)
+        CheckedListBox list, Label specs, Label detail, Label temps, Size size)
     {
-        Require(form.Font.SizeInPoints >= 15.5f, "Body text should stay at least 16pt.");
-        Require(host.AutoScroll, "The window should scroll when the screen is shorter than the content.");
-        Require(content.Width <= 1200, "Content should stay within 1200 pixels. Width " + content.Width);
-        Require(content.Width <= host.ClientSize.Width, "Content should fit the window width.");
+        Require(form.Font.SizeInPoints + 0.6f >= 16f * form.DeviceDpi / 96f, "Body text should stay at 16pt scaled by DPI.");
         Require(picker.Visible, "Choose apps should keep the checklist visible.");
-        Require(list.Items.Count >= 10, "The checklist should list the apps.");
-        Require(picker.Height <= 330 && list.Height <= 250, "The checklist should stay near its content height.");
-        Require(picker.Top >= 0 && picker.Bottom <= content.Height + 8,
-            "The checklist should sit in the scrolling column. Bottom " + picker.Bottom + " column " + content.Height);
-        Require(host.AutoScrollMinSize.Height + 4 >= content.Bottom,
-            "The window scroll range should include the checklist.");
+        Require(list.Items.Count >= 19, "The checklist should list every app. Count " + list.Items.Count);
+        RequireNoOverlap(host);
         var limit = Math.Max(200, content.Width - 48);
         RequireWrapped(specs, limit);
         RequireWrapped(detail, limit);
         RequireWrapped(temps, limit);
+        var textSize = (ComboBox)Field("textSize").GetValue(form);
+        var textBounds = textSize.RectangleToScreen(textSize.ClientRectangle);
+        var detailBounds = detail.RectangleToScreen(detail.ClientRectangle);
+        Require(!textBounds.IntersectsWith(detailBounds), "Text size overlaps the mode description.");
+        if (size.Width >= 1600)
+        {
+            var right = (Control)Field("rightHost").GetValue(form);
+            Require(picker.Parent == right, "On a wide window the checklist belongs in the right column.");
+            Require(right.Visible, "The right column should be visible on a wide window.");
+            var pickerX = OffsetIn(host, picker).X;
+            Require(pickerX > size.Width * 0.30, "The checklist column should sit beside the summary, not in a narrow strip.");
+            Require(pickerX + picker.Width >= size.Width - 48, "The checklist column should reach the right side of the window.");
+            Require(content.Left <= 8, "The left column should start at the left edge.");
+            Require(content.Width >= size.Width * 0.35 && content.Width <= size.Width * 0.55,
+                "The left column should take about 45 percent. Width " + content.Width);
+            var needed = list.GetItemHeight(0) * list.Items.Count;
+            Require(list.ClientSize.Height + 2 >= needed,
+                "Every app should be visible without an inner scrollbar. Have " + list.ClientSize.Height + " need " + needed + ".");
+        }
+        else
+        {
+            Require(picker.Parent == content, "On a narrow window the checklist stays in the single column.");
+            Require(content.Width >= size.Width - 40, "The single column should use the window width. Width " + content.Width);
+            var left = (ScrollableControl)Field("leftHost").GetValue(form);
+            Require(left.AutoScroll, "A narrow window should scroll the column.");
+            Require(left.AutoScrollMinSize.Height + 4 >= content.Bottom, "The scroll range should include the checklist.");
+        }
+    }
+
+    private static Point OffsetIn(Control root, Control control)
+    {
+        var x = 0;
+        var y = 0;
+        for (var current = control; current != null && current != root; current = current.Parent)
+        {
+            x += current.Left;
+            y += current.Top;
+        }
+        return new Point(x, y);
+    }
+
+    private static void RequireNoOverlap(Control parent)
+    {
+        var kids = new System.Collections.Generic.List<Control>();
+        foreach (Control child in parent.Controls)
+        {
+            if (!child.Visible || child.Width <= 0 || child.Height <= 0) { continue; }
+            kids.Add(child);
+            var scroll = parent as ScrollableControl;
+            var box = scroll != null && scroll.AutoScroll ? scroll.DisplayRectangle : parent.ClientRectangle;
+            if (child.Left < box.Left - 4 || child.Top < box.Top - 4 ||
+                child.Right > box.Right + 4 || child.Bottom > box.Bottom + 4)
+            {
+                throw new InvalidOperationException(
+                    "Control '" + child.Text + "' escapes " + parent.GetType().Name + " at " + child.Bounds + " box " + box);
+            }
+            RequireNoOverlap(child);
+        }
+        for (var i = 0; i < kids.Count; i++)
+        {
+            for (var j = i + 1; j < kids.Count; j++)
+            {
+                var overlap = Rectangle.Intersect(kids[i].Bounds, kids[j].Bounds);
+                if (overlap.Width > 2 && overlap.Height > 2)
+                {
+                    throw new InvalidOperationException(
+                        "'" + kids[i].Text + "' overlaps '" + kids[j].Text + "' by " + overlap.Width + "x" + overlap.Height + ".");
+                }
+            }
+        }
     }
 
     private static void RequireWrapped(Label label, int limit)
@@ -358,15 +421,74 @@ public static class WindowSmoke
             "Text is clipped. Preferred " + preferred.Height + " and the label is " + label.Height + ".");
     }
 
-    private static void SaveShot(SetupWindow form, string folder, string name)
+    private static void SaveShot(SetupWindow form, Control surface, string folder, string name, Size size)
     {
-        if (string.IsNullOrEmpty(folder)) { return; }
-        var width = Math.Max(1, form.ClientSize.Width);
-        var height = Math.Max(1, form.ClientSize.Height);
-        using (var image = new Bitmap(width, height))
+        var left = (ScrollableControl)Field("leftHost").GetValue(form);
+        left.AutoScrollPosition = new Point(0, 0);
+        Require(surface.Width == size.Width && surface.Height == size.Height,
+            "Refusing to save " + name + " because the surface is " + surface.Width + "x" + surface.Height + ".");
+        using (var image = new Bitmap(size.Width, size.Height))
         {
-            form.DrawToBitmap(image, new Rectangle(0, 0, width, height));
-            image.Save(Path.Combine(folder, name + ".png"), System.Drawing.Imaging.ImageFormat.Png);
+            using (var graphics = Graphics.FromImage(image)) { graphics.Clear(Color.Magenta); }
+            PaintControl(surface, image, 0, 0);
+            var light = 0;
+            var lightOnRight = 0;
+            var step = 8;
+            for (var y = 0; y < size.Height; y += step)
+            {
+                for (var x = 0; x < size.Width; x += step)
+                {
+                    var pixel = image.GetPixel(x, y);
+                    if (pixel.R + pixel.G + pixel.B < 500) { continue; }
+                    light++;
+                    if (x > size.Width / 2) { lightOnRight++; }
+                }
+            }
+            Require(light > 40, name + " has almost no text. The capture is not a " + size.Width + "x" + size.Height + " layout.");
+            if (size.Width >= 1600)
+            {
+                Require(lightOnRight > 20, name + " does not show the right-hand checklist. Light samples " + lightOnRight + ".");
+            }
+            if (!string.IsNullOrEmpty(folder))
+            {
+                image.Save(Path.Combine(folder, name + ".png"), System.Drawing.Imaging.ImageFormat.Png);
+            }
+        }
+    }
+
+    private static void PaintControl(Control control, Bitmap image, int x, int y)
+    {
+        if (!control.Visible || control.Width < 1 || control.Height < 1) { return; }
+        var rect = new Rectangle(x, y, control.Width, control.Height);
+        if (control.HasChildren)
+        {
+            using (var graphics = Graphics.FromImage(image))
+            using (var brush = new SolidBrush(control.BackColor))
+            {
+                graphics.FillRectangle(brush, rect);
+            }
+            for (var i = control.Controls.Count - 1; i >= 0; i--)
+            {
+                var child = control.Controls[i];
+                PaintControl(child, image, x + child.Left, y + child.Top);
+            }
+            return;
+        }
+        try
+        {
+            using (var piece = new Bitmap(control.Width, control.Height))
+            {
+                control.DrawToBitmap(piece, new Rectangle(0, 0, piece.Width, piece.Height));
+                using (var graphics = Graphics.FromImage(image)) { graphics.DrawImageUnscaled(piece, rect.Location); }
+            }
+        }
+        catch (Exception)
+        {
+            using (var graphics = Graphics.FromImage(image))
+            using (var brush = new SolidBrush(control.BackColor))
+            {
+                graphics.FillRectangle(brush, rect);
+            }
         }
     }
 

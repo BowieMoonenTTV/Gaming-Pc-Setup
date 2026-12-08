@@ -1,5 +1,21 @@
 param([string]$windowSource, [string]$bundleDigest)
 $ErrorActionPreference = 'Stop'
+# powershell.exe is not PerMonitorV2. Set DPI awareness before WinForms loads.
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class DpiStart {
+    [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+    [DllImport("shcore.dll")] static extern int SetProcessDpiAwareness(int awareness);
+    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    public static void Enable() {
+        try { if (SetProcessDpiAwarenessContext(new IntPtr(-4))) return; } catch (Exception) {}
+        try { if (SetProcessDpiAwareness(2) == 0) return; } catch (Exception) {}
+        try { SetProcessDPIAware(); } catch (Exception) {}
+    }
+}
+'@
+[DpiStart]::Enable()
 Add-Type -AssemblyName System.Windows.Forms
 try {
     Add-Type -AssemblyName System.Drawing
