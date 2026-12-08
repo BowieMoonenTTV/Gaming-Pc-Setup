@@ -194,21 +194,27 @@ public static class WindowSmoke
 
         var contrast = FindButton(form, "High contrast");
         Require(contrast != null, "High contrast should be a button.");
+        // PerformClick does nothing until the button can be selected. Call the handler directly.
+        var toggle = typeof(SetupWindow).GetMethod("ToggleContrast",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        Require(toggle != null, "High contrast toggle should exist.");
         if (SystemInformation.HighContrast)
         {
             Require(form.BackColor.ToArgb() == SystemColors.Window.ToArgb(),
                 "Windows high contrast should use the system window color.");
-            contrast.PerformClick();
+            toggle.Invoke(form, null);
             Require(status.Text.IndexOf("Windows high contrast", StringComparison.Ordinal) >= 0,
                 "The high contrast button should explain Windows high contrast mode.");
         }
         else
         {
             Require(form.BackColor.ToArgb() == Color.FromArgb(23, 22, 42).ToArgb(), "Standard background should be unchanged.");
-            contrast.PerformClick();
+            toggle.Invoke(form, null);
+            Require((bool)Field("contrastOn").GetValue(form), "High contrast should turn on.");
             Require(form.BackColor.ToArgb() == Color.Black.ToArgb(), "Forced high contrast should use a black background.");
             Require(contrast.AccessibleName == "Standard colors", "High contrast should offer a way back to standard colors.");
-            contrast.PerformClick();
+            toggle.Invoke(form, null);
+            Require(!(bool)Field("contrastOn").GetValue(form), "High contrast should turn off.");
             Require(form.BackColor.ToArgb() == Color.FromArgb(23, 22, 42).ToArgb(), "Standard colors should return.");
         }
 
