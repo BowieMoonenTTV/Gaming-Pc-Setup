@@ -1,68 +1,53 @@
 # Installation and first run
 
-This page describes the published [v0.1.0 preview](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases/tag/v0.1.0). The file name is `gaming-pc-setup-universal.bat`. The window title is Gaming PC Setup.
+The current download is [PC Ready Kit v0.2.0](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases/tag/v0.2.0). The file name is `pc-ready-kit.bat`. The window title is PC Ready Kit.
 
-There is no installer. You download one batch file and open it.
+There is no installer. You download one batch file and open it. Installing apps, changing settings, repairing Windows, or installing drivers needs administrator approval. A hardware scan does not.
+
+The older preview, [Gaming PC Setup v0.1.0](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases/tag/v0.1.0), is superseded by v0.2.0.
 
 ## Download
 
 Download the release attachment. Do not run a copy from an unknown page.
 
-[Download gaming-pc-setup-universal.bat from the v0.1.0 release](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases/download/v0.1.0/gaming-pc-setup-universal.bat)
+[Download pc-ready-kit.bat from the v0.2.0 release](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases/download/v0.2.0/pc-ready-kit.bat)
 
-[Download SHA256SUMS.txt from the same release](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases/download/v0.1.0/SHA256SUMS.txt)
+[Download SHA256SUMS.txt from the same release](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases/download/v0.2.0/SHA256SUMS.txt)
 
-The release also includes [screenshot.png](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases/download/v0.1.0/screenshot.png). That picture uses sample readings. It is not required to run the program.
-
-The README on `main` also links to the batch file in the repository. The v0.1.0 release was built from the current `main` commit. The batch hash below matches both the release asset and `SHA256SUMS.txt` on `main`. After `main` changes, those two copies can differ. Use the release asset.
+The release also includes [pc-ready-kit.ico](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases/download/v0.2.0/pc-ready-kit.ico). You do not need that file to run the program. The batch file already contains the icon.
 
 ## Verify the SHA-256 checksum
 
-The published checksum file contains these two lines:
+The first line of the published checksum file is:
 
 ```text
-364efa7f1cc1cc9127d7b6867efb6a764f439c3e39684de98cd28ca5759697ee  gaming-pc-setup-universal.bat
-7ddf7e52e6fca88422173ec290c2f1b0678d151014b0a03247cdd3242031f01f  docs/screenshot.png
+1a9f3f40712ba607f3322110c02d8fd786d08291330fcd0968232084317dc568  pc-ready-kit.bat
 ```
-
-GitHub reports the same SHA-256 digest on the release asset `gaming-pc-setup-universal.bat`.
 
 ### Check the batch file in PowerShell
 
 Save the batch file. In PowerShell, from the folder that contains it, run:
 
 ```powershell
-Get-FileHash .\gaming-pc-setup-universal.bat -Algorithm SHA256
+Get-FileHash .\pc-ready-kit.bat -Algorithm SHA256
 ```
 
 The hash must be:
 
-`364efa7f1cc1cc9127d7b6867efb6a764f439c3e39684de98cd28ca5759697ee`
+`1a9f3f40712ba607f3322110c02d8fd786d08291330fcd0968232084317dc568`
 
 If it is different, do not run the file.
 
 ### Check with the checksum file
 
-Put `SHA256SUMS.txt` in the same folder as `gaming-pc-setup-universal.bat`. The first line checks that file.
+Put `SHA256SUMS.txt` in the same folder as `pc-ready-kit.bat`. The first line checks the program file.
 
-The second line expects the screenshot at `docs/screenshot.png`, relative to the checksum file. The release attachment is named `screenshot.png`, not `docs/screenshot.png`. A check of the published checksum file looks for a `docs` folder. That path does not match the release attachment name.
-
-To check the screenshot itself, run:
-
-```powershell
-Get-FileHash .\screenshot.png -Algorithm SHA256
-```
-
-The hash must be:
-
-`7ddf7e52e6fca88422173ec290c2f1b0678d151014b0a03247cdd3242031f01f`
-
-That is the same hash as `docs/screenshot.png` in the repository. Only the path written in the published checksum file is different.
+The second line names `screenshot.png`. That sample picture is not attached to v0.2.0. A full check of the checksum file fails on that second line until the picture is in the same folder. The program check is the first line, and `Get-FileHash` above.
 
 ## First run
 
-1. Save `gaming-pc-setup-universal.bat` on Windows 10 or Windows 11.
-2. Open the batch file. The window title is Gaming PC Setup.
+1. Save `pc-ready-kit.bat` on Windows 10 or Windows 11.
+2. Open the batch file. The window title is PC Ready Kit.
 3. Leave the run mode on **Hardware scan only** and choose **Run**.
 4. Choose **Open report** after the scan. The report lists device details, controllers, and installed drivers.
 5. Choose **Preview changes** when you want to read the privacy and Windows preference list. Preview does not write those settings.
