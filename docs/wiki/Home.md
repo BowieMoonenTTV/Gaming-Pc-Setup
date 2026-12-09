@@ -16,6 +16,8 @@ That file is the current program. Its window title is **PC Ready Kit**. The tagl
 
 The older preview, [Gaming PC Setup v0.1.0 Preview](https://github.com/BowieMoonenTTV/PC-Ready-Kit/releases/tag/v0.1.0), is superseded by v0.2.0. Its file name is `gaming-pc-setup-universal.bat`.
 
+BIOS keys and memory-speed notes are on [RAM speed and BIOS keys](RAM-speed-and-BIOS-keys).
+
 ## Who it is for
 
 It is for someone setting up or repairing a Windows 10 or Windows 11 PC. The work it can do includes a hardware inventory, a driver review, app installs, privacy settings, and Windows file repair.

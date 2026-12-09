@@ -154,6 +154,7 @@ $platformChecks = @(
         Report ($memory | Select-Object DeviceLocator,Manufacturer,PartNumber,
             @{Name='SizeGiB'; Expression={[Math]::Round($_.Capacity / 1GB, 1)}},Speed,ConfiguredClockSpeed)
         foreach ($note in (Get-MemoryNotes $memory)) { Report $note }
+        foreach ($line in (Get-LiveRamBiosLines)) { Report $line }
     } }
     @{ Name = 'Graphics and displays'; Seconds = 3; Run = {
         Report (Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion,CurrentHorizontalResolution,CurrentVerticalResolution,CurrentRefreshRate)

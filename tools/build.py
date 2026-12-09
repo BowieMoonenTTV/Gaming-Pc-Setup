@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "src"
 ARTIFACT = ROOT / "pc-ready-kit.bat"
 ENGINE = (
-    "EngineBootstrap.ps1", "HardwareInventory.ps1", "WindowsPreferences.ps1",
+    "EngineBootstrap.ps1", "HardwareInventory.ps1", "RamBios.ps1", "WindowsPreferences.ps1",
     "DriversAndRepair.ps1", "Apps.ps1", "RestorePoint.ps1", "RunModes.ps1", "Progress.ps1",
 )
 UI = ("AppIcon.cs", "SetupWindow.cs", "DisplaySupport.cs", "HWiNFOFeed.cs", "WorkerProcess.cs")

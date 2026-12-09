@@ -72,6 +72,18 @@ public static class WindowSmoke
                 Require(decoded.Width > 0 && decoded.Height > 0, "The embedded icon should decode.");
             }
             Require(form.Icon != null && form.Icon.Width > 0, "Form.Icon should be set from the embedded icon.");
+            var restarted = false;
+            form.confirmBiosRestart = () => false;
+            form.startFirmwareRestart = () => { restarted = true; };
+            typeof(SetupWindow).GetMethod("RestartIntoBios",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(form, null);
+            Require(!restarted, "Restart into BIOS must not run unless the person confirms.");
+            form.confirmBiosRestart = () => true;
+            typeof(SetupWindow).GetMethod("RestartIntoBios",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(form, null);
+            Require(restarted, "Restart into BIOS should run after the person confirms.");
+            form.confirmBiosRestart = () => false;
+            form.startFirmwareRestart = null;
             var mode = (ComboBox)Field("mode").GetValue(form);
             var start = (Button)Field("start").GetValue(form);
             Require(start.Text == "&Run", "The first run should be labeled Run.");
