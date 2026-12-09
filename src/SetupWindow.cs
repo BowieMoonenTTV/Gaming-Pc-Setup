@@ -78,6 +78,12 @@ public sealed class SetupWindow : Form
     private readonly LiveLabel percent = new LiveLabel();
     private readonly LiveLabel eta = new LiveLabel();
     private readonly LiveLabel pcSpecs = new LiveLabel();
+    private readonly LiveLabel biosHelp = new LiveLabel();
+    private readonly Button biosRestart = new Button();
+    internal Func<bool> confirmBiosRestart;
+    internal Action startFirmwareRestart;
+    private bool firmwareUefi;
+    private string biosHelperPath;
     private readonly LiveLabel temperatures = new LiveLabel();
     private readonly LiveLabel modeDetail = new LiveLabel();
     private readonly RichTextBox log = new RichTextBox();
@@ -232,11 +238,12 @@ public sealed class SetupWindow : Form
         content.Controls.Add(header, 0, 0);
 
         var dashboard = new TableLayoutPanel {
-            AutoSize = true, ColumnCount = 1, RowCount = 2,
+            AutoSize = true, ColumnCount = 1, RowCount = 3,
             Margin = new Padding(12, 8, 12, 4), Padding = new Padding(10, 6, 8, 6),
             BackColor = card, Tag = "card", Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
         };
         dashboard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        dashboard.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         dashboard.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         dashboard.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         pcSpecs.AutoSize = true;
@@ -262,6 +269,33 @@ public sealed class SetupWindow : Form
         sensors.TabIndex = 0;
         csv.TabIndex = 1;
         dashboard.Controls.Add(sensorRow, 0, 1);
+        biosHelp.AutoSize = true;
+        biosHelp.AutoEllipsis = false;
+        biosHelp.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+        biosHelp.Margin = new Padding(0, 8, 0, 4);
+        biosHelp.AccessibleDescription = "Memory speed, BIOS key, and EXPO or XMP steps.";
+        biosHelp.SetText("Reading the BIOS and memory speed.", "Reading the BIOS and memory speed.", false);
+        var biosButtons = new FlowLayoutPanel {
+            AutoSize = true, WrapContents = true, Margin = new Padding(0, 4, 0, 0), Tag = "card"
+        };
+        biosButtons.Controls.Add(AddButton(biosRestart, "Restart into &BIOS", "Restart into BIOS",
+            "Off until you confirm. On a UEFI PC, this restarts into the BIOS ten seconds after you say yes. It never runs by itself.",
+            RestartIntoBios));
+        biosRestart.Enabled = false;
+        biosRestart.TabIndex = 16;
+        var biosGuide = AddButton(new Button(), "BIOS ke&ys", "BIOS keys",
+            "Opens the PC Ready Kit page that lists BIOS keys and their sources.",
+            OpenBiosGuide);
+        biosGuide.TabIndex = 17;
+        biosButtons.Controls.Add(biosGuide);
+        var biosBlock = new TableLayoutPanel {
+            AutoSize = true, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty, Tag = "card"
+        };
+        biosBlock.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        biosBlock.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        biosBlock.Controls.Add(biosHelp, 0, 0);
+        biosBlock.Controls.Add(biosButtons, 0, 1);
+        dashboard.Controls.Add(biosBlock, 0, 2);
         content.Controls.Add(dashboard, 0, 1);
 
         var actionRow = new FlowLayoutPanel {
@@ -552,6 +586,7 @@ public sealed class SetupWindow : Form
         content.Width = leftWidth;
         var textWidth = Math.Max(200, leftWidth - 36);
         pcSpecs.MaximumSize = new Size(textWidth, 0);
+        biosHelp.MaximumSize = new Size(textWidth, 0);
         modeDetail.MaximumSize = new Size(textWidth, 0);
         status.MaximumSize = new Size(textWidth, 0);
         temperatures.MaximumSize = new Size(Math.Max(160, textWidth - 40), 0);
@@ -1143,6 +1178,7 @@ public sealed class SetupWindow : Form
         {
             var directory = WorkerProcess.RunFolder(false);
             overviewPath = Path.Combine(directory, "overview.txt");
+            biosHelperPath = Path.Combine(directory, "bios-helper.txt");
             var info = WorkerProcess.StartInfo(powershellPath, batchPath, bundleDigest, "overview", directory,
                 new Dictionary<string, string>());
             started = new Process { StartInfo = info };
@@ -1186,6 +1222,7 @@ public sealed class SetupWindow : Form
                         ? File.ReadAllText(overviewPath).Trim()
                         : "Hardware summary unavailable. Try Hardware scan only.";
                     pcSpecs.SetText(text, text, true);
+                    LoadBiosHelper();
                 }
                 catch (IOException)
                 {
@@ -1245,6 +1282,66 @@ public sealed class SetupWindow : Form
         }
     }
 
+    private void LoadBiosHelper()
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(biosHelperPath) || !File.Exists(biosHelperPath)) { return; }
+            var text = File.ReadAllText(biosHelperPath).Trim();
+            if (text.Length == 0) { return; }
+            firmwareUefi = text.IndexOf("Boot type: UEFI", StringComparison.Ordinal) >= 0;
+            biosHelp.SetText(text, "RAM speed and BIOS. " + text, true);
+            biosRestart.Enabled = firmwareUefi && !workerStarted;
+            if (!firmwareUefi)
+            {
+                biosRestart.AccessibleDescription = "Unavailable because this PC is not using UEFI. Restart into BIOS is never automatic.";
+            }
+        }
+        catch (IOException) { }
+    }
+
+    private void OpenBiosGuide()
+    {
+        OpenCommand("https://github.com/BowieMoonenTTV/PC-Ready-Kit/wiki/RAM-speed-and-BIOS-keys", "");
+    }
+
+    private void RestartIntoBios()
+    {
+        if (!firmwareUefi && (confirmBiosRestart == null)) { return; }
+        var allow = false;
+        if (confirmBiosRestart != null) { allow = confirmBiosRestart(); }
+        else
+        {
+            var answer = MessageBox.Show(
+                "Save your work. This PC will restart in 10 seconds and open the BIOS. Nothing else is changed.",
+                "Restart into BIOS",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2);
+            allow = answer == DialogResult.Yes;
+        }
+        if (!allow)
+        {
+            status.SetText("Restart into BIOS was not confirmed. The PC was not restarted.",
+                "Restart into BIOS was not confirmed. The PC was not restarted.", true);
+            return;
+        }
+        status.SetText("Restarting into BIOS in 10 seconds. Save your work now.",
+            "Restarting into BIOS in 10 seconds. Save your work now.", true);
+        if (startFirmwareRestart != null) { startFirmwareRestart(); return; }
+        try
+        {
+            Process.Start(new ProcessStartInfo("shutdown.exe", "/r /fw /t 10") {
+                UseShellExecute = false, CreateNoWindow = true
+            });
+        }
+        catch (Exception ex)
+        {
+            status.SetText("Could not restart into BIOS. " + ex.Message,
+                "Could not restart into BIOS. " + ex.Message, true);
+        }
+    }
+
     private void OpenGrokBot()
     {
         OpenCommand(GrokBotDownload, "");
@@ -1262,7 +1359,7 @@ public sealed class SetupWindow : Form
             log.Clear();
             ShowAppPicker(false);
             mode.Enabled = start.Enabled = report.Enabled = review.Enabled = undo.Enabled =
-                preview.Enabled = options.Enabled = sensors.Enabled = csv.Enabled = false;
+                preview.Enabled = options.Enabled = sensors.Enabled = csv.Enabled = biosRestart.Enabled = false;
             start.Text = "Running...";
             start.AccessibleName = "Running";
             announcedBucket = -1;
@@ -1331,6 +1428,7 @@ public sealed class SetupWindow : Form
     {
         UpdateRunLabel();
         mode.Enabled = start.Enabled = preview.Enabled = options.Enabled = sensors.Enabled = csv.Enabled = true;
+        biosRestart.Enabled = firmwareUefi && !workerStarted;
         report.Enabled = File.Exists(reportPath);
         review.Enabled = File.Exists(driverPath);
         undo.Enabled = File.Exists(undoPath);

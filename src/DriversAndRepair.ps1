@@ -126,6 +126,12 @@ function Save-DeviceOverview {
     )
     if ($memoryNotes.Count -gt 0) { $lines += @('') + $memoryNotes }
     Set-Content -LiteralPath (Join-Path $folder 'overview.txt') -Encoding UTF8 -Value $lines
+    try {
+        $helper = @(Get-LiveRamBiosLines)
+        Set-Content -LiteralPath (Join-Path $folder 'bios-helper.txt') -Encoding UTF8 -Value $helper
+    } catch {
+        Set-Content -LiteralPath (Join-Path $folder 'bios-helper.txt') -Encoding UTF8 -Value @('RAM speed and BIOS', 'The BIOS helper could not read this PC.')
+    }
 }
 
 function Restore-RegistryBackup {

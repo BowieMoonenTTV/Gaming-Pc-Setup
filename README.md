@@ -71,6 +71,10 @@ Status text and progress milestones are exposed to screen readers such as NVDA a
 
 **Install / connect HWiNFO** opens an installed copy or installs it through WinGet. Open HWiNFO Sensors Settings and enable **Shared Memory Support** if needed. PC Ready Kit reads the local sensor feed automatically when HWiNFO makes it available. **Use CSV log** connects an active sensor CSV file. Shared memory in the free edition of HWiNFO is time-limited. [HWiNFO licensing](https://www.hwinfo.com/licenses/)
 
+## RAM speed and BIOS
+
+If memory is running slower than its rating, the report says so and names the BIOS key for the motherboard brand. The steps and the sources are on the [RAM speed and BIOS keys](https://github.com/BowieMoonenTTV/PC-Ready-Kit/wiki/RAM-speed-and-BIOS-keys) page. **Restart into BIOS** is off until you confirm it, and it is available only on a UEFI PC.
+
 ## Recommended extras
 
 PC Ready Kit does not install these.

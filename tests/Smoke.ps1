@@ -153,10 +153,27 @@ if (-not (Test-CheckpointSupportsConfirm ([pscustomobject]@{ Parameters = @{ Con
     throw 'Confirm support was not detected.'
 }
 . (Join-Path $root 'src\HardwareInventory.ps1')
+. (Join-Path $root 'src\RamBios.ps1')
 if ((Get-PartRatedSpeed 'CMH64GX5M2D5600Z40') -ne 5600) { throw 'Could not read the rated speed from the part number.' }
 if ($null -ne (Get-PartRatedSpeed 'not-a-speed')) { throw 'An unknown part number should not invent a rated speed.' }
 $memoryNote = (Get-MemoryNotes @([pscustomobject]@{ PartNumber = 'CMH64GX5M2D5600Z40'; ConfiguredClockSpeed = 4800 })) -join ' '
 if ($memoryNote -notmatch 'Dual-channel' -or $memoryNote -notmatch 'EXPO or XMP') { throw $memoryNote }
+$asusGuide = Get-BiosKeyGuide 'ASUSTeK COMPUTER INC.' 'ROG STRIX B650-A GAMING WIFI' 'ASUS' 'Desktop'
+if ($asusGuide.Brand -ne 'ASUS' -or $asusGuide.BiosKey -notmatch 'Delete' -or $asusGuide.BootCommon) { throw "ASUS BIOS guide was $($asusGuide.BiosKey)" }
+$dellGuide = Get-BiosKeyGuide 'Dell Inc.' '0ABC123' 'Alienware' 'Aurora'
+if ($dellGuide.Brand -ne 'Dell' -or $dellGuide.BiosKey -ne 'F2' -or $dellGuide.BootKey -ne 'F12') { throw "Dell BIOS guide was $($dellGuide.BiosKey) / $($dellGuide.BootKey)" }
+$fallbackGuide = Get-BiosKeyGuide 'Custom Boards' 'X1' 'Homebuilt' 'PC'
+if ($fallbackGuide.Brand -ne 'Fallback' -or $fallbackGuide.BiosHow -notmatch 'commonly') { throw $fallbackGuide.BiosHow }
+$prebuilt = Get-BiosKeyGuide 'Unknown OEM' 'MB-1' 'CyberPowerPC' 'Gamer'
+if ($prebuilt.Brand -ne 'Prebuilt') { throw "CyberPower should follow the board brand, got $($prebuilt.Brand)" }
+$boardFirst = Get-BiosKeyGuide 'Micro-Star' 'MAG B650' 'iBUYPOWER' 'Gaming'
+if ($boardFirst.Brand -ne 'MSI') { throw "A known board should win over the PC maker, got $($boardFirst.Brand)" }
+$slowStick = [pscustomobject]@{ DeviceLocator = 'DIMM_A1'; BankLabel = 'P0 CHANNEL A'; PartNumber = 'CMH64GX5M2D5600Z40'; Capacity = 32GB; Speed = 5600; ConfiguredClockSpeed = 4800 }
+$ramLines = @(Get-RamBiosLines 'ASUSTeK' 'B650' 'American Megatrends' '1.0' 'UEFI' 'AMD Ryzen 7 7800X3D' @($slowStick) 'ASUS' 'Desktop') -join "`n"
+if ($ramLines -notmatch 'Your RAM is rated 5600 but running at 4800') { throw $ramLines }
+if ($ramLines -notmatch 'Add a matching stick for dual channel') { throw $ramLines }
+if ($ramLines -notmatch 'Boot type: UEFI') { throw $ramLines }
+if ($ramLines -notmatch 'memory trains') { throw $ramLines }
 $driverLines = Get-DriverReportLines @(
     [pscustomobject]@{ DeviceName = 'LIGHTSPEED Receiver'; DeviceClass = ''; DriverProviderName = ''; DriverVersion = ''; DriverDate = $null; IsSigned = $null }
     [pscustomobject]@{ DeviceName = 'LIGHTSPEED Receiver'; DeviceClass = 'USB'; DriverProviderName = 'Logitech'; DriverVersion = '1.2.3'; DriverDate = '2024-01-01'; IsSigned = $true }

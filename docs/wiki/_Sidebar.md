@@ -11,6 +11,7 @@ Creator: BowieMoonen
 * [Run modes](Run-Modes)
 * [App picker](App-Picker)
 * [Hardware, Speccy, and HWiNFO](Hardware-Detection-and-Speccy-HWiNFO)
+* [RAM speed and BIOS keys](RAM-speed-and-BIOS-keys)
 * [Drivers and updates](Drivers-and-Updates)
 * [Privacy controls](Privacy-Controls)
 * [Accessibility](Accessibility)
